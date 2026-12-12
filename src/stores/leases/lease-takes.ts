@@ -112,7 +112,7 @@ export async function yieldedLease(
 ): Promise<Milliseconds | undefined> {
   const row = await lockedLeaseRow(client, held);
   const at = await nowOf(client, now);
-  if (row === undefined || !isHeldLive(row, held, at)) return undefined;
+  if (!isHeldLive(row, held, at)) return undefined;
   await changesOf(client, `UPDATE agboss_execution_leases SET yielded = 1 ${LEASE_WHERE}`, [
     held.tenantId,
     held.rootExecutionId,
@@ -132,7 +132,7 @@ export async function reclaimedLease(
 ): Promise<ExecutionLease | undefined> {
   const row = await lockedLeaseRow(client, held);
   const now = await nowOf(client, write.now);
-  if (row === undefined || !isHeldLive(row, held, now)) return undefined;
+  if (!isHeldLive(row, held, now)) return undefined;
   const expiresAt = expiryOf(now, write.duration);
   const token = row.token + 1;
   await changesOf(

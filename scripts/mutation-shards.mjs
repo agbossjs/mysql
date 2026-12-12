@@ -26,7 +26,19 @@ export const SHARDS = {
       "src/stores/cancel-fence.ts",
       "src/stores/store-time.ts",
     ],
-    tests: [CONFORMANCE, "tests/conformance/mysql-collation-and-race.test.ts"],
+    tests: [
+      CONFORMANCE,
+      "tests/conformance/mysql-collation-and-race.test.ts",
+      "tests/stores/execution-lease*.test.ts",
+      "tests/stores/status-log.test.ts",
+      "tests/stores/tree-fence.test.ts",
+      "tests/stores/cancel-fence.test.ts",
+      "tests/stores/fence-mark.test.ts",
+      "tests/stores/framework-hold*.test.ts",
+      "tests/stores/database-time.test.ts",
+      "tests/stores/store-time.test.ts",
+      "tests/stores/clock-authority.test.ts",
+    ],
   },
   // the fenced effect and the outbound call: one effect per key, the business key's lock and
   // fingerprint, the effect's ambient transaction, the intent, its attempts and outcomes

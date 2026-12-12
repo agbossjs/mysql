@@ -45,7 +45,11 @@ export async function lockedLeaseRow(
  * `expires_at > now` — the one boundary of every lease check (agbossjs/agboss#534): at the very
  * moment it ends it is over for its holder too.
  */
-export const isHeldLive = (row: LeaseRow | undefined, held: ExecutionLease, now: number): boolean =>
+export const isHeldLive = (
+  row: LeaseRow | undefined,
+  held: ExecutionLease,
+  now: number,
+): row is LeaseRow =>
   row?.holder_instance_id === held.holderInstanceId &&
   row.token === held.token &&
   !row.released &&
