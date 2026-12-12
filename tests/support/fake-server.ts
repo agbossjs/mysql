@@ -1,0 +1,70 @@
+import type { AddressInfo } from "node:net";
+import mysql from "mysql2";
+
+/**
+ * A server that speaks the MySQL protocol and answers as `version` (its handshake banner and
+ * `SELECT VERSION()`), every other statement with an OK: what a MariaDB or an old MySQL looks like
+ * to the driver, without one running. Its URL, and a close.
+ */
+export interface FakeServer {
+  readonly url: string;
+  /** The statements the server was sent, in order. */
+  readonly statements: readonly string[];
+  close(): Promise<void>;
+}
+
+const VERSION_COLUMN = {
+  catalog: "def",
+  schema: "",
+  table: "",
+  orgTable: "",
+  name: "version",
+  orgName: "",
+  characterSet: 33,
+  columnLength: 384,
+  columnType: 253,
+  flags: 0,
+  decimals: 0,
+};
+
+export async function fakeServer(version: string): Promise<FakeServer> {
+  const statements: string[] = [];
+  const server = mysql.createServer((connection) => {
+    connection.serverHandshake({
+      protocolVersion: 10,
+      serverVersion: version,
+      connectionId: 1,
+      statusFlags: 2,
+      characterSet: 8,
+      capabilityFlags: 0xffffff ^ 0x800 ^ 0x8000000,
+      authCallback: (_params: unknown, done: (error: null) => void) => {
+        done(null);
+      },
+    });
+    connection.on("query", (sql: string) => {
+      statements.push(sql);
+      if (/VERSION\(\)/iu.test(sql))
+        connection.writeTextResult([{ version }], [VERSION_COLUMN] as never);
+      else connection.writeOk();
+    });
+    connection.on("error", () => undefined);
+  });
+  const inner = Reflect.get(server, "_server") as {
+    address(): AddressInfo;
+    listen(port: number, host: string, done: () => void): void;
+  };
+  await new Promise<void>((resolve) => {
+    inner.listen(0, "127.0.0.1", resolve);
+  });
+  const { port } = inner.address();
+  return {
+    url: `mysql://root:pw@127.0.0.1:${String(port)}/app`,
+    statements,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      }),
+  };
+}
