@@ -13,6 +13,7 @@ import { MySqlConnection } from "../../src/connection/mysql-connection.js";
 import { insertedUnlessDuplicate, isDuplicateKey } from "../../src/stores/duplicate.js";
 import { MySqlExecutionLeaseRepository } from "../../src/stores/mysql-execution-lease.repository.js";
 import { MySqlFencedEffectRepository } from "../../src/stores/mysql-fenced-effect.repository.js";
+import { MySqlOutboundCallRepository } from "../../src/stores/mysql-outbound-call.repository.js";
 import { TestApplicationContext } from "../support/application-context.js";
 import { onDatabase, testDatabase, truncateAll } from "../support/database.js";
 import { instanceOn, intentOf, keyOf as callKeyOf, leaseOf } from "./outbound-call-support.js";
@@ -274,6 +275,17 @@ describe("an outbound call's payload write and an erased tree", () => {
       withoutFingerprint: true,
     });
     await expect(stores.calls.findByKey(asked)).resolves.toMatchObject({ status: "pending" });
+  });
+
+  it("the outbound store's ping answers while open and rejects once closed", async () => {
+    const connection = connect();
+    const calls = new MySqlOutboundCallRepository(
+      connection,
+      new StoreClock(StoreTimeSource.Database),
+    );
+    await expect(calls.ping()).resolves.toBeUndefined();
+    await connection.onDestroy();
+    await expect(calls.ping()).rejects.toThrow(/closed/u);
   });
 
   it("a business key's lookup never falls back to the step's own row", async () => {

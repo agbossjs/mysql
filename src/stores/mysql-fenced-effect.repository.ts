@@ -65,6 +65,7 @@ export class MySqlFencedEffectRepository extends FencedEffectRepository {
     work: FencedEffectWork<TResult>,
   ): Promise<IdempotencyRunOutcome<TResult>> {
     // the key's name, business key and fingerprint decision (agbossjs/agboss#508, #538, #825)
+    // Stryker disable next-line CallExpression: the core's runOnce checks the key the same way before it calls this; kept for a subclass that calls runInTransaction itself
     assertKeyAtEntry(key);
     return this.connection.pool.inTransaction((session) =>
       // the work writes through `connection.requireTransaction()` — this transaction (#1317c)
