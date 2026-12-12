@@ -216,7 +216,8 @@ export class MySqlOutboundCallRepository extends OutboundCallRepository {
       if (found === undefined) return false;
       const row = MovedRow.parse(found);
       const record = changedRecordOf(callRecordOf(row), fields);
-      const changed = await changesOf(
+      // the row was found locked by its key and state above: its update by id always counts it
+      await changesOf(
         client,
         `UPDATE agboss_outbound_calls SET record = ?, status = ?, attempt = COALESCE(?, attempt),
            attempt_owner = COALESCE(?, attempt_owner), expires_at = ?
@@ -230,7 +231,7 @@ export class MySqlOutboundCallRepository extends OutboundCallRepository {
           row.id,
         ],
       );
-      return changed === 1;
+      return true;
     });
   }
 

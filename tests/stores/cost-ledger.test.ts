@@ -163,6 +163,20 @@ describe("MySqlCostLedgerRepository clauses", () => {
     await b.connection.onDestroy();
   });
 
+  it("concurrent saves of different entries adding to the same counters in opposite orders never deadlock", async () => {
+    const a = open();
+    const b = open();
+    const counters = ["k1", "k2", "k3", "k4"].map((key): CostCounter => ({ ...counter, key }));
+    for (let round = 0; round < 25; round += 1)
+      await Promise.all([
+        a.ledger.saveAll(counters, [entry(`a-${String(round)}`)]),
+        b.ledger.saveAll([...counters].reverse(), [entry(`b-${String(round)}`)]),
+      ]);
+    expect((await a.ledger.findUsageByCounter(counters[0] ?? counter)).spent).toBe(75);
+    await a.connection.onDestroy();
+    await b.connection.onDestroy();
+  });
+
   it("ping answers on an open connection and rejects on a closed one", async () => {
     const { connection, ledger } = open();
     await expect(ledger.ping()).resolves.toBeUndefined();

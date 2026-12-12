@@ -46,6 +46,7 @@ export const SHARDS = {
       CONFORMANCE,
       "tests/conformance/mysql-collation-and-race.test.ts",
       "tests/stores/outbound-call*.test.ts",
+      "tests/stores/effects-guards.test.ts",
     ],
   },
   // money: the cost ledger

@@ -22,6 +22,10 @@ interface Ambient {
 
 const STORAGE = new AsyncLocalStorage<readonly Ambient[]>();
 
+/** The transactions outside any run: none. */
+// Stryker disable next-line ArrayDeclaration: an entry here is no owner's transaction, never found by `findLast`
+const NONE: readonly Ambient[] = [];
+
 /** Runs `work` with `session` as `owner`'s transaction for everything it awaits. */
 export function withAmbientTransaction<TResult>(
   owner: object,
@@ -31,7 +35,7 @@ export function withAmbientTransaction<TResult>(
   const transaction: MySqlTransaction = {
     query: (sql, parameters) => session.runVerbatim(sql, parameters),
   };
-  return STORAGE.run([...(STORAGE.getStore() ?? []), { owner, transaction }], work);
+  return STORAGE.run([...(STORAGE.getStore() ?? NONE), { owner, transaction }], work);
 }
 
 /** `owner`'s transaction of the `runOnce` the caller is inside of; `IdempotencyError.OutsideTransaction` outside one. */
