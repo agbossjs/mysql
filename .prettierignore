@@ -1,0 +1,13 @@
+node_modules
+dist
+coverage
+.packed
+.agboss-source
+.agboss
+temp
+api/*.api.md
+package-lock.json
+# Stryker: its reports and a sandbox left by an interrupted run
+reports
+.stryker-tmp*
+worktrees.noindex

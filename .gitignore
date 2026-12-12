@@ -1,0 +1,15 @@
+node_modules
+dist
+coverage
+.packed
+.agboss-source
+# the fixtures' flow types `npm run check:types` generates (agboss check): never committed
+.agboss
+temp
+*.tsbuildinfo
+.DS_Store
+
+# a crashed changelog assemble (#981): the temp file beside CHANGELOG.md
+.CHANGELOG.md.*.tmp
+reports
+.stryker-tmp*
