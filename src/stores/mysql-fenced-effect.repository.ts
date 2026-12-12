@@ -16,6 +16,9 @@ import { checkFence } from "./fence.js";
 import { insertRowOf, replayOf, storedRowOf } from "./fenced-effects/effect-rows.js";
 import { assertKeyAtEntry } from "./key-entry.js";
 import { storeNowOf } from "./store-time.js";
+import type { DataMap } from "@agboss/core";
+import { FENCED_EFFECT_DATA_MAP } from "./data-maps/service-maps.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
 
 /** The tables a retention empties of what expired, the marks last (a scope's mark keeps its keys' latest expiry). */
 const EXPIRING = [
@@ -46,6 +49,12 @@ const ORPHAN_LOCKS = `DELETE FROM agboss_fenced_effect_business_locks WHERE NOT 
  */
 @Injectable({ deps: [MySqlConnection, StoreClock], effect: "writes-db" })
 export class MySqlFencedEffectRepository extends FencedEffectRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = FENCED_EFFECT_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, FENCED_EFFECT_DATA_MAP);
+
   /** One transactional backend with the other MySQL stores (agbossjs/agboss#526). */
   static override readonly store: StoreDescriptor = { backend: "mysql" };
 

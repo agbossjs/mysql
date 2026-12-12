@@ -4,10 +4,11 @@ import {
   type NewStatusTransition,
   type ThreadStatusTransition,
 } from "@agboss/core";
-import type { StatusContext } from "@agboss/core/stores";
+import { ActorShape, type StatusContext } from "@agboss/core/stores";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../connection/query.js";
-import { Instant } from "./rows.js";
+import { guardedValue } from "./actors/mysql-actors.js";
+import { Instant, jsonOf } from "./rows.js";
 
 /**
  * The status history of a thread (agbossjs/agboss#1341d) on MySQL: one row of
@@ -171,18 +172,24 @@ export async function appendStatus(
   await lockThread(client, next);
   const written = transitionOf(next, await lastOf(client, next), at);
   if (written === undefined) return;
+  // the actor of the change as the write guard keeps it: an anonymised actor never comes back under its id (#1471)
+  const actor =
+    written.actor === undefined
+      ? undefined
+      : await guardedValue(client, written.tenantId, ActorShape.Transition, written.actor);
   await changesOf(
     client,
     `INSERT INTO agboss_thread_status_transitions (tenant_id, thread_id, seq, from_status,
-       to_status, status_trigger, reason, actor, lease_token, at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       to_status, status_trigger, reason, actor, lease_token, at, actor_ids)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       ...[written.tenantId, written.threadId, written.seq, written.fromStatus],
       ...[written.toStatus, written.trigger],
       written.reason ?? null,
-      written.actor ?? null,
+      actor?.value ?? null,
       written.leaseToken ?? null,
       written.at.getTime(),
+      jsonOf(actor?.ids ?? []),
     ],
   );
 }

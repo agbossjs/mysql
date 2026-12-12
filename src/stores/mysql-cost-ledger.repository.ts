@@ -14,6 +14,8 @@ import { MySqlConnection } from "../connection/mysql-connection.js";
 import { changesOf, firstRowOf } from "../connection/query.js";
 import { scopeOf, savedAll } from "./cost-ledger/ledger-save.js";
 import { Num } from "./rows.js";
+import type { DataMap } from "@agboss/core";
+import { COST_LEDGER_DATA_MAP } from "./data-maps/service-maps.js";
 
 /**
  * Prunes the entries (agbossjs/agboss#771): the mark raised to `?` (never lowered) under its row's
@@ -53,6 +55,9 @@ const NO_USAGE: BudgetUsage = { spent: usd(0), tokens: 0 };
  */
 @Injectable({ deps: [MySqlConnection], effect: "writes-db" })
 export class MySqlCostLedgerRepository extends CostLedgerRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = COST_LEDGER_DATA_MAP;
+
   constructor(private readonly connection: MySqlConnection) {
     super();
   }

@@ -70,9 +70,9 @@ describe("the retention's removal of closed pauses", () => {
     );
     await writer.connection.query(
       `INSERT INTO agboss_pause_notices (tenant_id, pause_id, recipient, notices, delivered,
-         attempts, next_attempt_at, head_written_at, is_dead)
+         attempts, next_attempt_at, head_written_at, is_dead, actor_ids)
        VALUES ('default', 'victim', 'listener:audit-listener',
-         '[{"seq":1,"kind":"opened","writtenAt":"2026-01-05T09:00:00.000Z"}]', 0, 0, 1, 1, 0)`,
+         '[{"seq":1,"kind":"opened","writtenAt":"2026-01-05T09:00:00.000Z"}]', 0, 0, 1, 1, 0, '["listener:audit-listener"]')`,
     );
 
     const removing = store().deleteByResolvedAtBefore(LATER);

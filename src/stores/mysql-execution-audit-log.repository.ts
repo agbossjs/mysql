@@ -9,6 +9,8 @@ import { MySqlConnection } from "../connection/mysql-connection.js";
 import { changesOf, rowsOf } from "../connection/query.js";
 import { auditEventOf } from "./audit-log/audit-event-rows.js";
 import { jsonOf } from "./rows.js";
+import type { DataMap } from "@agboss/core";
+import { EXECUTION_AUDIT_LOG_DATA_MAP } from "./data-maps/record-maps.js";
 
 const TreeRow = z.object({ tenant_id: z.string(), root_execution_id: z.string() });
 
@@ -24,6 +26,9 @@ const TreeRow = z.object({ tenant_id: z.string(), root_execution_id: z.string() 
  */
 @Injectable({ deps: [MySqlConnection], effect: "writes-db" })
 export class MySqlExecutionAuditLogRepository extends ExecutionAuditLogRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = EXECUTION_AUDIT_LOG_DATA_MAP;
+
   constructor(private readonly connection: MySqlConnection) {
     super();
   }

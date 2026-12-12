@@ -31,6 +31,9 @@
     "node": ">=22.16.0"
   },
   "main": "./dist/index.js",
+  "bin": {
+    "agboss-mysql": "./bin/agboss-mysql.js"
+  },
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
@@ -39,6 +42,7 @@
     }
   },
   "files": [
+    "bin",
     "dist",
     "migrations",
     "README.md",

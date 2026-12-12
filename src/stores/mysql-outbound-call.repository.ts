@@ -1,4 +1,4 @@
-import { Injectable, StoreClock } from "@agboss/core";
+import { Injectable, StoreClock, type DataMap } from "@agboss/core";
 import {
   OutboundCallRepository,
   OutboundCallStatus,
@@ -36,6 +36,8 @@ import {
   type ChangeAt,
 } from "./outbound-calls/outbound-call-rows.js";
 import { storeNowOf } from "./store-time.js";
+import { OUTBOUND_CALL_DATA_MAP } from "./data-maps/service-maps.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
 
 /**
  * The lock of the row a move changes: read `FOR UPDATE` by its key, so the row's status, attempt and
@@ -69,6 +71,12 @@ const MovedRow = z.object({ id: z.string(), record: z.string() });
  */
 @Injectable({ deps: [MySqlConnection, StoreClock], effect: "writes-db" })
 export class MySqlOutboundCallRepository extends OutboundCallRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = OUTBOUND_CALL_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, OUTBOUND_CALL_DATA_MAP);
+
   /** One transactional backend with the other MySQL stores (agbossjs/agboss#526). */
   static override readonly store: StoreDescriptor = { backend: "mysql" };
 

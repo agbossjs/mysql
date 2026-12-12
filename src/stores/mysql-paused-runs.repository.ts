@@ -6,7 +6,10 @@ import {
 } from "@agboss/core";
 import { z } from "zod";
 import { MySqlConnection } from "../connection/mysql-connection.js";
+import { ActorShape } from "@agboss/core/stores";
 import { changesOf, firstRowOf } from "../connection/query.js";
+import { guardedValue } from "./actors/mysql-actors.js";
+import { jsonOf } from "./rows.js";
 import { pausedRunJsonOf, pausedRunOfJson } from "./framework-json.js";
 import { assertPausedRunInstants } from "./paused/pause-instants.js";
 import { PauseRows, recordOfRow } from "./paused/pause-rows.js";
@@ -63,21 +66,29 @@ export abstract class MySqlPausedRunRepository extends PausedExecutionRepository
     };
   }
 
-  /** One statement: the thread's row inserted, or its run and versions replaced by the later save. */
+  /**
+   * One transaction: the run through the actor write guard (agbossjs/agboss#1471), then one statement — the thread's row
+   * inserted, or its run, its `actor_ids` and versions replaced by the later save.
+   */
   async save(paused: PausedExecution): Promise<void> {
     const { run } = paused;
     assertPausedRunInstants(run);
-    await changesOf(
-      this.connection.pool,
-      `INSERT INTO agboss_paused_executions
-         (tenant_id, thread_id, run_id, run, workflow_version, config_hash, paused_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?) AS incoming
-       ON DUPLICATE KEY UPDATE run_id = incoming.run_id, run = incoming.run ${VERSIONED}`,
-      [
-        ...[run.tenantId, run.threadId, run.runId, pausedRunJsonOf(run)],
-        ...[paused.workflowVersion, paused.configHash, this.clock.now().getTime()],
-      ],
-    );
+    await this.connection.pool.inTransaction(async (session) => {
+      const guarded = await guardedValue(session, run.tenantId, ActorShape.PausedRun, run);
+      await changesOf(
+        session,
+        `INSERT INTO agboss_paused_executions
+           (tenant_id, thread_id, run_id, run, workflow_version, config_hash, paused_at, actor_ids)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) AS incoming
+         ON DUPLICATE KEY UPDATE run_id = incoming.run_id, run = incoming.run,
+           actor_ids = incoming.actor_ids ${VERSIONED}`,
+        [
+          ...[run.tenantId, run.threadId, run.runId, pausedRunJsonOf(guarded.value)],
+          ...[paused.workflowVersion, paused.configHash, this.clock.now().getTime()],
+          jsonOf(guarded.ids),
+        ],
+      );
+    });
   }
 
   async deleteByTenantIdAndThreadId(tenantId: string, threadId: string): Promise<void> {

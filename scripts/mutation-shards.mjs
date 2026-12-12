@@ -59,6 +59,7 @@ export const SHARDS = {
       "tests/conformance/mysql-collation-and-race.test.ts",
       "tests/stores/outbound-call*.test.ts",
       "tests/stores/effects-guards.test.ts",
+      "tests/stores/ambient-transaction.test.ts",
     ],
   },
   // money: the cost ledger
@@ -66,6 +67,35 @@ export const SHARDS = {
     timeoutMS: 120_000,
     mutate: ["src/stores/mysql-cost-ledger.repository.ts", "src/stores/cost-ledger/*.ts"],
     tests: [CONFORMANCE, "tests/stores/cost-ledger*.test.ts"],
+  },
+  // the schema's migrations (agbossjs/mysql#3 AC1): the run's GET_LOCK, the `applying` → `applied` history, the
+  // checksums, the live-lease guard, the start's check and the command
+  migrations: {
+    timeoutMS: 120_000,
+    mutate: ["src/migrations/*.ts", "src/cli.ts", "src/redaction.ts"],
+    tests: [
+      "tests/migrations/*.test.ts",
+      "tests/cli/command.test.ts",
+      "tests/cli/redaction.test.ts",
+    ],
+  },
+  // the erasure by the data maps (agbossjs/mysql#3): which rows a scope reaches, what each action does to them, the
+  // maps themselves (proved 1 to 1 against the schema by the data map contract)
+  erasure: {
+    timeoutMS: 120_000,
+    mutate: [
+      "src/stores/erasure/erase-by-map.ts",
+      "src/stores/erasure/erase-select.ts",
+      "src/stores/data-maps/*.ts",
+    ],
+    tests: [CONFORMANCE, "tests/erasure/*.test.ts"],
+  },
+  // an actor's anonymisation (agbossjs/mysql#3, decision 118): the write guard, the tenant's actor lock, the drain by
+  // `idx_actor_ids`, a mailbox moved or merged
+  actors: {
+    timeoutMS: 120_000,
+    mutate: ["src/stores/actors/*.ts"],
+    tests: [CONFORMANCE, "tests/erasure/*.test.ts", "tests/stores/actor-*.test.ts"],
   },
 };
 

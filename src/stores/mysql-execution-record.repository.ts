@@ -37,6 +37,11 @@ import * as threads from "./records/record-threads.js";
 import { reachedRuns } from "./records/record-reach.js";
 import { deleteIdleThreads, newIdleCursors } from "./records/record-idle.js";
 import { forgottenStatus, historyOf } from "./status-log.js";
+import type { DataMap } from "@agboss/core";
+import { EXECUTION_RECORD_DATA_MAP } from "./data-maps/record-maps.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
+import { anonymising, bindingKeyring } from "./actors/actor-members.js";
+import { ANSWERS_ACTORS, TRANSITIONS_ACTORS } from "./actors/actor-tables.js";
 
 /** How many minted ids a new thread tries before it gives up (agbossjs/agboss#550). */
 const MINTED_THREAD_TRIES = 100;
@@ -55,6 +60,21 @@ const MINTED_THREAD_TRIES = 100;
   effect: "writes-db",
 })
 export class MySqlExecutionRecordRepository extends ExecutionRecordRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = EXECUTION_RECORD_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, EXECUTION_RECORD_DATA_MAP);
+
+  /** The key the write guard works under (agbossjs/agboss#1471). */
+  readonly bindActorKeyring = bindingKeyring(() => this.connection);
+
+  /** Replaces the actor in the pause answers and the thread status history, found by the `actor_ids` index. */
+  readonly anonymiseActor = anonymising(
+    () => this.connection,
+    [ANSWERS_ACTORS, TRANSITIONS_ACTORS],
+  );
+
   constructor(
     private readonly connection: MySqlConnection,
     private readonly clock: Clock,

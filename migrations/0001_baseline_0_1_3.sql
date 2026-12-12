@@ -11,6 +11,11 @@
 -- * every time is BIGINT epoch milliseconds, UTC; every flag TINYINT(1); every JSON payload LONGTEXT holding the
 --   text JSON.stringify wrote (MySQL's JSON type reorders keys), read back by the core's depth-guarded parser;
 -- * a partial index of PostgreSQL is an index over a STORED generated column that is NULL outside the subset;
+-- * the six tables that name actors (agbossjs/agboss#1471, decision 118) keep the ids a row names in `actor_ids`, a
+--   JSON array written with the row by the store's write guard, found by the multi-valued index `idx_actor_ids`
+--   (`FORCE INDEX (idx_actor_ids) … tenant_id = ? AND ? MEMBER OF (actor_ids)`); an id longer than 255 characters is
+--   refused with its write. The index is the array alone, never (tenant_id, array): a row whose array is empty has no
+--   entry in a multi-valued index, and the optimizer would read a tenant's rows by its prefix and miss them;
 -- * the tables' prefix (MySqlDriver tablePrefix) is applied to every `agboss_` name when the file runs.
 
 -- ----------------------------------------------------------------------------------------------------------------
@@ -96,7 +101,9 @@ CREATE TABLE IF NOT EXISTS agboss_thread_status_transitions (
     actor TEXT NULL,
     lease_token INT NULL,
     at BIGINT NOT NULL,
-    PRIMARY KEY (tenant_id, thread_id, seq)
+    actor_ids JSON NOT NULL,
+    PRIMARY KEY (tenant_id, thread_id, seq),
+    KEY idx_actor_ids ((CAST(actor_ids AS CHAR(255) ARRAY)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE IF NOT EXISTS agboss_thread_locks (
@@ -160,6 +167,15 @@ CREATE TABLE IF NOT EXISTS agboss_actor_rewrites (
     anonymise_org_id TINYINT(1) NOT NULL,
     key_checks LONGTEXT NOT NULL,
     PRIMARY KEY (tenant_id, lookup_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+-- The tenant's actor lock (agbossjs/mysql#3; PostgreSQL's advisory transaction lock): every write of an actor-bearing
+-- row holds the tenant's row FOR SHARE while it reads agboss_actor_rewrites and maps its actors; an anonymisation
+-- records its rewrite holding it FOR UPDATE NOWAIT — retried, never queued — so it is got only once every write that
+-- read the rewrites before it has ended. Seeded when there is none.
+CREATE TABLE IF NOT EXISTS agboss_actor_locks (
+    tenant_id VARCHAR(255) NOT NULL,
+    PRIMARY KEY (tenant_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 -- ----------------------------------------------------------------------------------------------------------------
@@ -353,6 +369,7 @@ CREATE TABLE IF NOT EXISTS agboss_execution_history (
     anomaly_count INT NOT NULL DEFAULT 0,
     payload_compacted TINYINT(1) NOT NULL DEFAULT 0,
     record LONGTEXT NOT NULL,
+    actor_ids JSON NOT NULL,
     PRIMARY KEY (tenant_id, execution_id),
     KEY agboss_execution_history_by_ended_at (ended_at),
     KEY agboss_execution_history_compactable (payload_compacted, ended_at, tenant_id, execution_id),
@@ -363,6 +380,7 @@ CREATE TABLE IF NOT EXISTS agboss_execution_history (
     KEY agboss_execution_history_by_route_keyset (route_hash, started_at, tenant_id, execution_id),
     KEY agboss_execution_history_by_status_keyset (status, started_at, tenant_id, execution_id),
     KEY agboss_execution_history_by_thread (tenant_id, thread_id, started_at),
+    KEY idx_actor_ids ((CAST(actor_ids AS CHAR(255) ARRAY))),
     CONSTRAINT agboss_execution_history_counts_check CHECK (feedback_count >= 0 AND anomaly_count >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
@@ -458,6 +476,7 @@ CREATE TABLE IF NOT EXISTS agboss_pauses (
     poll_attempts INT NULL,
     poll_consecutive_failures INT NULL,
     last_polled_at BIGINT NULL,
+    actor_ids JSON NOT NULL,
     PRIMARY KEY (tenant_id, pause_id),
     UNIQUE KEY agboss_pauses_seq_key (seq),
     UNIQUE KEY agboss_pauses_step_key (tenant_id, root_execution_id, step_key),
@@ -471,7 +490,8 @@ CREATE TABLE IF NOT EXISTS agboss_pauses (
     KEY agboss_pauses_by_external_ref (external_ref, seq),
     KEY agboss_pauses_by_channel (channel, status, seq),
     KEY agboss_pauses_by_assignee ((CAST(assignees AS CHAR(255) ARRAY))),
-    KEY agboss_pauses_reassigned_unsent (status, is_reassignment, is_sent, asked_at, tenant_id, pause_id)
+    KEY agboss_pauses_reassigned_unsent (status, is_reassignment, is_sent, asked_at, tenant_id, pause_id),
+    KEY idx_actor_ids ((CAST(actor_ids AS CHAR(255) ARRAY)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE IF NOT EXISTS agboss_pause_answers (
@@ -481,9 +501,11 @@ CREATE TABLE IF NOT EXISTS agboss_pause_answers (
     step_key VARCHAR(255) NOT NULL,
     asked_at VARCHAR(32) NOT NULL,
     record LONGTEXT NOT NULL,
+    actor_ids JSON NOT NULL,
     PRIMARY KEY (tenant_id, root_execution_id, step_key),
     UNIQUE KEY agboss_pause_answers_seq_key (seq),
-    KEY agboss_pause_answers_by_root (tenant_id, root_execution_id, asked_at, seq)
+    KEY agboss_pause_answers_by_root (tenant_id, root_execution_id, asked_at, seq),
+    KEY idx_actor_ids ((CAST(actor_ids AS CHAR(255) ARRAY)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE IF NOT EXISTS agboss_pause_notices (
@@ -499,9 +521,11 @@ CREATE TABLE IF NOT EXISTS agboss_pause_notices (
     problem TEXT NULL,
     claim_token VARCHAR(255) NULL,
     claimed_until BIGINT NULL,
+    actor_ids JSON NOT NULL,
     PRIMARY KEY (tenant_id, pause_id, recipient),
     KEY agboss_pause_notices_due (is_dead, next_attempt_at),
-    KEY agboss_pause_notices_stale (is_dead, head_written_at)
+    KEY agboss_pause_notices_stale (is_dead, head_written_at),
+    KEY idx_actor_ids ((CAST(actor_ids AS CHAR(255) ARRAY)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE IF NOT EXISTS agboss_paused_executions (
@@ -512,7 +536,9 @@ CREATE TABLE IF NOT EXISTS agboss_paused_executions (
     workflow_version VARCHAR(255) NOT NULL,
     config_hash VARCHAR(255) NOT NULL,
     paused_at BIGINT NOT NULL,
-    PRIMARY KEY (tenant_id, thread_id)
+    actor_ids JSON NOT NULL,
+    PRIMARY KEY (tenant_id, thread_id),
+    KEY idx_actor_ids ((CAST(actor_ids AS CHAR(255) ARRAY)))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 -- ----------------------------------------------------------------------------------------------------------------

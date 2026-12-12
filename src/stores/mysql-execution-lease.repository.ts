@@ -18,6 +18,9 @@ import {
 } from "./leases/lease-takes.js";
 import { MySqlErasureLeases } from "./mysql-erasure-leases.repository.js";
 import { storeNowOf } from "./store-time.js";
+import type { DataMap } from "@agboss/core";
+import { EXECUTION_LEASE_DATA_MAP } from "./data-maps/lease-maps.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
 
 /**
  * `ExecutionLeaseRepository` on MySQL (#265, #482, agbossjs/mysql#2): one row per tree with its
@@ -33,6 +36,12 @@ import { storeNowOf } from "./store-time.js";
  */
 @Injectable({ deps: [MySqlConnection, StoreClock, ApplicationContext], effect: "writes-db" })
 export class MySqlExecutionLeaseRepository extends MySqlErasureLeases {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = EXECUTION_LEASE_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, EXECUTION_LEASE_DATA_MAP);
+
   /** One transactional backend with the other MySQL stores (agbossjs/agboss#526). */
   static override readonly store: StoreDescriptor = { backend: "mysql" };
 

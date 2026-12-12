@@ -5,6 +5,7 @@ import type { Queryable } from "./query.js";
 import { assertSupportedVersion, sessionStatementsOf } from "./server-session.js";
 import { prefixedOf, Session, type Answer, type Parameters } from "./session.js";
 import { LONG_COMMAND_TIMEOUT } from "./settings.js";
+import { MySqlActors } from "../stores/actors/mysql-actors.js";
 import { z } from "zod";
 
 /** What the pool of one connection is made of (settings, checked). */
@@ -25,6 +26,8 @@ const VersionRow = z.object({ version: z.string() });
  * deadlocks. A connection that failed past trust is destroyed, never given back.
  */
 export class MySqlPool implements Queryable {
+  /** The actor machinery of the pool (agbossjs/agboss#1471): the key ring every store's write guard works under. */
+  readonly actors = new MySqlActors(this);
   readonly #pool: Pool;
   readonly #settings: PoolSettings;
   readonly #prefixed: (sql: string) => string;
@@ -118,6 +121,7 @@ export class MySqlPool implements Queryable {
     const session = new Session(connection, {
       prefixed: this.#prefixed,
       commandTimeout: this.#settings.commandTimeout,
+      actors: this.actors,
     });
     if (this.#ready.has(connection)) return session;
     try {

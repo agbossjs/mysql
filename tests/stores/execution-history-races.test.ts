@@ -291,10 +291,10 @@ describe("compactPayloadsBefore over more than a batch", () => {
     await raw(
       database.url(),
       `INSERT INTO agboss_execution_history
-         (tenant_id, execution_id, thread_id, started_at, ended_at, workflow, route, status, record)
+         (tenant_id, execution_id, thread_id, started_at, ended_at, workflow, route, status, record, actor_ids)
        WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${String(count)})
        SELECT tenant_id, CONCAT('bulk-', i), thread_id, started_at, ended_at, workflow, route, status,
-         REPLACE(record, '"executionId":"seed"', CONCAT('"executionId":"bulk-', i, '"'))
+         REPLACE(record, '"executionId":"seed"', CONCAT('"executionId":"bulk-', i, '"')), actor_ids
        FROM agboss_execution_history, n WHERE tenant_id = '${tenant}' AND execution_id = 'seed'`,
     );
     return history;

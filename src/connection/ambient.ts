@@ -47,3 +47,15 @@ export function requiredTransaction(owner: object): MySqlTransaction {
       "requireTransaction() was called outside an Idempotency.runOnce on this connection: a repository takes the effect's transaction only inside `execute`, with a MySQL fenced-effect store listed",
   });
 }
+
+/**
+ * The transaction of the `runOnce` the caller is inside of, on whichever connection (agbossjs/mysql#3, #1459): for an
+ * application's `@Action`/`@Tool` service or repository that holds no `MySqlConnection` of its own — its business rows
+ * commit with the effect's result, the lease and the cancel and erasure checks, or roll back with them.
+ * `IdempotencyError.OutsideTransaction` outside one.
+ */
+export function requireMySqlTransaction(): MySqlTransaction {
+  const found = STORAGE.getStore()?.at(-1);
+  if (found !== undefined) return found.transaction;
+  return requiredTransaction({});
+}

@@ -55,6 +55,12 @@ export interface MySqlConnectionSettings {
   readonly commandTimeout?: number;
   /** What the start does with the schema (default `SchemaSetup.Check`). */
   readonly schemaSetup?: SchemaSetup;
+  /**
+   * A start with `SchemaSetup.MigrateOnStart` migrates although an execution lease is live
+   * (agbossjs/agboss#1104): a script's or a test's switch — the driver never sets it, `agboss migrate
+   * db --allow-live-leases` is the command's.
+   */
+  readonly allowLiveLeases?: boolean;
 }
 
 /** `prefix` when the stores accept it (`TABLE_PREFIX`), else `MySqlSettingsError`. */

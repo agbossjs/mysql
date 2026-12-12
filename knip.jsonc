@@ -11,6 +11,13 @@
     "duplicates": "off",
     "enumMembers": "off",
   },
-  "entry": ["src/index.ts", "scripts/*.mjs", "eslint.tests.js", "vitest.*.config.ts"],
-  "project": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.mjs"],
+  "entry": [
+    "src/index.ts",
+    // the package's CLI (package.json#bin) and its migrations command
+    "bin/*.js",
+    "scripts/*.mjs",
+    "eslint.tests.js",
+    "vitest.*.config.ts",
+  ],
+  "project": ["src/**/*.ts", "bin/**/*.js", "tests/**/*.ts", "scripts/**/*.mjs"],
 }

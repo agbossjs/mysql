@@ -1,9 +1,17 @@
 import { AllowInProcessState, Injectable, type OnDestroy, type OnInit } from "@agboss/core";
-import { DATABASE_SETTINGS, type OnAbandon, type ResolvedSettings } from "@agboss/core/stores";
+import {
+  DATABASE_SETTINGS,
+  SchemaSetup,
+  type OnAbandon,
+  type ResolvedSettings,
+} from "@agboss/core/stores";
 import { MySqlSettingsError } from "../errors.js";
+import { migrationsIn } from "../migrations/files.js";
+import { checkSchema } from "../migrations/schema-check.js";
 import { requiredTransaction, type MySqlTransaction } from "./ambient.js";
 import { settingsOfResolved } from "./driver-settings.js";
 import { MySqlPool } from "./pool.js";
+import { rowsOf } from "./query.js";
 import {
   checkedPoolSizeOf,
   checkedTablePrefixOf,
@@ -36,7 +44,9 @@ function settingsOf(
  * by the container (`deps: [DATABASE_SETTINGS]`), or by a script or a test from its settings
  * (`new MySqlConnection({ url })`). Every statement runs on the tables of the settings'
  * `tablePrefix`. At `onInit` it checks the server is a MySQL it runs on (8.0.22+, never MariaDB:
- * `MySqlUnsupportedVersionError`) and, when the check fails, ends the pool; at `onDestroy`, after its
+ * `MySqlUnsupportedVersionError`) and the schema is this package's, migrated (agbossjs/mysql#3:
+ * `MySqlSchemaMissingError`, `MySqlMigrationIncompleteError`, …) and, when a check fails, ends the
+ * pool; at `onDestroy`, after its
  * stores, it ends the pool. The DI token a subclass of a MySQL store names in its `deps`; its effect
  * is `writes-db` (agbossjs/agboss#1459), as a repository of the application's own over it.
  */
@@ -48,11 +58,14 @@ function settingsOf(
 export class MySqlConnection implements OnInit, OnDestroy, OnAbandon {
   /** The instance's pool: every store's statements, every transaction's connection. */
   readonly pool: MySqlPool;
+  readonly #settings: MySqlConnectionSettings;
 
   constructor(source?: MySqlConnectionSettings | ResolvedSettings) {
-    const settings = settingsOf(source);
+    // a copy: the caller changing its object later changes nothing the start reads
+    const settings = Object.freeze({ ...settingsOf(source) });
     if (settings.url.length === 0)
       throw new MySqlSettingsError({ message: "the connection's url is empty" });
+    this.#settings = settings;
     this.pool = new MySqlPool({
       url: settings.url,
       tablePrefix: checkedTablePrefixOf(settings.tablePrefix),
@@ -78,11 +91,20 @@ export class MySqlConnection implements OnInit, OnDestroy, OnAbandon {
 
   /**
    * The start's check: the server is a MySQL this package runs on (the first connection checks it),
-   * else the pool is ended and the start fails.
+   * then the schema (agbossjs/mysql#3, `checkSchema`: `SchemaSetup.MigrateOnStart` migrates it
+   * first); when either fails the pool is ended and the start fails.
    */
   async onInit(): Promise<void> {
     try {
       await this.ping();
+      await checkSchema({
+        url: this.#settings.url,
+        tablePrefix: this.pool.tablePrefix,
+        database: { rows: (sql, parameters) => rowsOf(this.pool, sql, parameters) },
+        schemaSetup: this.#settings.schemaSetup ?? SchemaSetup.Check,
+        files: migrationsIn(),
+        allowLiveLeases: this.#settings.allowLiveLeases,
+      });
     } catch (error) {
       await this.onDestroy();
       throw error;

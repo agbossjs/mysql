@@ -119,7 +119,7 @@ describe("a paused run's row", () => {
     const pauses = new MySqlPausedExecutionRepository(connectionTo(database.url()), clock);
     await rowsOn(
       database.url(),
-      `INSERT INTO agboss_paused_executions VALUES ('acme', 'thread-1', 'run-1', ?, '1.0.0', 'hash-1', 1)`,
+      `INSERT INTO agboss_paused_executions VALUES ('acme', 'thread-1', 'run-1', ?, '1.0.0', 'hash-1', 1, '[]')`,
       [JSON.stringify({ ...pausedRun, tenantId: "acme", threadId: "thread-1", runId: "run-1" })],
     );
     const found = await pauses.findByTenantIdAndThreadId("acme", "thread-1");

@@ -1,0 +1,190 @@
+import type { ActorAnonymisation } from "@agboss/core";
+import { anonymisingMap, type ActorMap } from "@agboss/core/stores";
+import { z } from "zod";
+import type { MySqlPool } from "../../connection/pool.js";
+import { changesOf, rowsOf, type Queryable } from "../../connection/query.js";
+import { recordedRewrites } from "../erasure/erasure-actors.js";
+import { jsonOf } from "../rows.js";
+import { ACTOR_LOCK_TRIES, lockedExclusiveForActors } from "./actor-locks.js";
+import type { ActorColumn, ActorTable } from "./actor-tables.js";
+import { rewrittenMailbox } from "./anonymise-mailbox.js";
+
+/**
+ * The anonymisation of one actor in the tables of MySQL (agbossjs/agboss#1471, decisions 61, 118, 122;
+ * agbossjs/mysql#3): the rows the multi-valued index `idx_actor_ids` finds (`tenant_id = ? AND ? MEMBER OF
+ * (actor_ids)`), rewritten in batches of one transaction each, the pool free between them — so a big anonymisation never
+ * holds a lock for its length. A row is locked, read, its columns mapped by their shapes (the core's walkers: only
+ * `actor` and `assignees`, never a payload), written back with the columns mirrored from them and its `actor_ids` made
+ * again. The same semantics as the core's SQLite store: the rewrite is recorded first, the raw id is drained until
+ * nothing names it, and when the organisation is asked for, the pseudonym goes once through.
+ */
+
+/** How many rows one transaction rewrites. */
+export const ANONYMISE_BATCH = 200;
+
+/**
+ * The multi-valued index the batch reads by, forced: the optimizer would rather read the tenant's rows by the primary
+ * key's prefix, a scan of every row of the tenant.
+ */
+export const BY_ACTOR = "FORCE INDEX (idx_actor_ids)";
+
+/** The row lock of a batch's read: a constant of its own, so the mutation shard drops it. */
+const ROW_LOCK = "FOR UPDATE";
+
+/** What a pass looks for: the actor's raw id (drained: the rows leave the index) or its pseudonym (once through, by key). */
+interface Pass {
+  readonly id: string;
+  readonly isDrain: boolean;
+}
+
+export type Row = Readonly<Record<string, unknown>>;
+
+/** The value of a column as the walkers read it (a JSON text through the core's depth-guarded parser); `undefined` for a null. */
+function readOf(table: string, column: ActorColumn, raw: unknown): unknown {
+  const text = z.string().nullable().parse(raw);
+  return text === null ? undefined : column.stored.read(text, `${table}.${column.name}`);
+}
+
+/** The `SET` of one row: each column's new value and its mirrors, then `actor_ids` made from what they name now. */
+function setsOf(table: ActorTable, row: Row, map: ActorMap): { sets: string[]; values: unknown[] } {
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  const ids = new Set<string>();
+  for (const column of table.columns) {
+    const read = readOf(table.name, column, row[column.name]);
+    if (read === undefined) continue;
+    const next = column.walk(read, map);
+    for (const id of column.ids(next)) ids.add(id);
+    sets.push(`${column.name} = ?`);
+    values.push(column.stored.write(next));
+    for (const [mirror, value] of column.mirrors?.(next) ?? []) {
+      sets.push(`${mirror} = ?`);
+      values.push(value);
+    }
+  }
+  // a mailbox's recipient is an actor id too: it stays in the ids the row is found by, the notices rewritten or not
+  if (table.isMailbox) ids.add(z.string().parse(row.recipient));
+  sets.push("actor_ids = ?");
+  values.push(jsonOf([...ids]));
+  return { sets, values };
+}
+
+/** One row rewritten in place. */
+async function rewrittenRow(
+  client: Queryable,
+  table: ActorTable,
+  tenantId: string,
+  row: Row,
+  map: ActorMap,
+): Promise<void> {
+  if (table.isMailbox === true && (await rewrittenMailbox(client, tenantId, row, map))) return;
+  const { sets, values } = setsOf(table, row, map);
+  const where = ["tenant_id = ?", ...table.keys.map((key) => `${key} = ?`)];
+  const changed = await changesOf(
+    client,
+    `UPDATE ${table.name} SET ${sets.join(", ")} WHERE ${where.join(" AND ")}`,
+    [...values, tenantId, ...table.keys.map((key) => row[key])],
+  );
+  if (changed !== 1)
+    throw new Error(`the ${table.name} row of an anonymised actor could not be written`);
+}
+
+/** The read of one batch: the rows naming `id` after the cursor, in key order, locked. */
+export function batchSqlOf(table: ActorTable, hasCursor: boolean): string {
+  const keys = table.keys.join(", ");
+  const columns = [
+    ...table.columns.map((column) => column.name),
+    ...(table.isMailbox === true ? ["delivered"] : []),
+  ].join(", ");
+  const cursor = hasCursor ? `AND (${keys}) > (${table.keys.map(() => "?").join(", ")})` : "";
+  return `SELECT ${keys}, ${columns} FROM ${table.name} ${BY_ACTOR}
+    WHERE tenant_id = ? AND ? MEMBER OF (actor_ids) ${cursor}
+    ORDER BY ${keys} LIMIT ${String(ANONYMISE_BATCH)} ${ROW_LOCK}`;
+}
+
+/** One batch: the rows the actor is named in (after the cursor, in key order), locked and rewritten; their keys. */
+export async function anonymisedBatch(
+  client: Queryable,
+  table: ActorTable,
+  request: ActorAnonymisation,
+  pass: Pass,
+  after: readonly unknown[] | undefined,
+): Promise<readonly (readonly unknown[])[]> {
+  const rows = await rowsOf(
+    client,
+    batchSqlOf(table, after !== undefined),
+    after === undefined ? [request.tenantId, pass.id] : [request.tenantId, pass.id, ...after],
+  );
+  const map = anonymisingMap(request.keyring, request.tenantId, {
+    id: request.actorId,
+    pseudonym: request.rewrite.pseudonym,
+    anonymiseOrgId: request.rewrite.anonymiseOrgId,
+  });
+  const found: (readonly unknown[])[] = [];
+  for (const row of rows as readonly Row[]) {
+    found.push(table.keys.map((key) => row[key]));
+    await rewrittenRow(client, table, request.tenantId, row, map);
+  }
+  return found;
+}
+
+/** The passes of a request: the raw id, drained; then — when the organisation is asked for — the pseudonym, once through. */
+const passesOf = (request: ActorAnonymisation): readonly Pass[] => {
+  const raw = { id: request.actorId, isDrain: true };
+  return request.rewrite.anonymiseOrgId
+    ? [raw, { id: request.rewrite.pseudonym, isDrain: false }]
+    : [raw];
+};
+
+/** Every batch of one pass over one table; the rows the pass rewrote. */
+async function anonymisedPass(
+  pool: MySqlPool,
+  table: ActorTable,
+  request: ActorAnonymisation,
+  pass: Pass,
+): Promise<number> {
+  let count = 0;
+  let after: readonly unknown[] | undefined;
+  for (;;) {
+    const found = await pool.inTransaction((client) =>
+      anonymisedBatch(client, table, request, pass, after),
+    );
+    count += found.length;
+    // the raw id's rows leave the index as they are rewritten: the next batch starts over; the pseudonym's stay: by key
+    after = pass.isDrain ? undefined : found[found.length - 1];
+    if (found.length < ANONYMISE_BATCH) return count;
+  }
+}
+
+/**
+ * A store's `anonymiseActor` on its pool: the rewrite recorded (under the tenant's actor lock, exclusive: every write that
+ * read the rewrite table before it has ended), then each table in batches. The rows the drain rewrote, by collection.
+ */
+export async function anonymisedActor(
+  pool: MySqlPool,
+  tables: readonly ActorTable[],
+  request: ActorAnonymisation,
+  tries = ACTOR_LOCK_TRIES,
+): Promise<Readonly<Record<string, number>>> {
+  await pool.inTransaction(async (client) => {
+    if (!(await lockedExclusiveForActors(client, pool, request.tenantId, tries)))
+      throw new Error(
+        "the actor lock of the tenant stayed taken by writes in flight: the anonymisation is retried",
+      );
+    await recordedRewrites(
+      client,
+      request.tenantId,
+      request.keyring.rewritesOf(request.tenantId, request.actorId, request.rewrite),
+    );
+  });
+  const counts: Record<string, number> = {};
+  for (const table of tables) {
+    let drained = 0;
+    for (const pass of passesOf(request)) {
+      const rewritten = await anonymisedPass(pool, table, request, pass);
+      if (pass.isDrain) drained += rewritten;
+    }
+    counts[table.name] = drained;
+  }
+  return counts;
+}

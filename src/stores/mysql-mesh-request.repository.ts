@@ -10,6 +10,9 @@ import { COLUMNS, KEY, keyOf, recordOf } from "./mesh-requests/mesh-request-rows
 import { assertNotBlocked } from "./erasure/erasure-claim.js";
 import { savedIfAbsent } from "./mesh-requests/mesh-request-save.js";
 import { jsonOf } from "./rows.js";
+import type { DataMap } from "@agboss/core";
+import { MESH_REQUEST_DATA_MAP } from "./data-maps/service-maps.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
 
 /** Only the attempt that holds an unanswered request renews or answers it: a trailing guard of its own. */
 const OWN_ATTEMPT = "AND attempt_id = ?";
@@ -30,6 +33,12 @@ const UNANSWERED = "AND response IS NULL";
  */
 @Injectable({ deps: [MySqlConnection], effect: "writes-db" })
 export class MySqlMeshRequestRepository extends MeshRequestRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = MESH_REQUEST_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, MESH_REQUEST_DATA_MAP);
+
   constructor(private readonly connection: MySqlConnection) {
     super();
   }

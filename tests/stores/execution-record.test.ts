@@ -338,7 +338,7 @@ describe("MySqlExecutionRecordRepository", () => {
     await raw(
       database.url(),
       `UPDATE agboss_execution_records SET status = 'lost' WHERE id = '${String(ids[0])}'`,
-      "INSERT INTO agboss_pause_answers (tenant_id, root_execution_id, step_key, asked_at, record) VALUES ('default', 'root-bad', 'k', '', '{\"role\":1}')",
+      "INSERT INTO agboss_pause_answers (tenant_id, root_execution_id, step_key, asked_at, record, actor_ids) VALUES ('default', 'root-bad', 'k', '', '{\"role\":1}', '[]')",
     );
 
     await expect(records.byIds(ids)).rejects.toThrow();

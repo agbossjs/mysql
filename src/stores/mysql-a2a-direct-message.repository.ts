@@ -22,6 +22,9 @@ import {
   savedDirectOnce,
 } from "./a2a-direct-messages/a2a-direct-message-statements.js";
 import { jsonOf } from "./rows.js";
+import type { DataMap } from "@agboss/core";
+import { A2A_DIRECT_MESSAGE_DATA_MAP } from "./data-maps/service-maps.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
 
 /** How often a save whose conflicting row vanished before it was read tries again. */
 const SAVE_ATTEMPTS = 2;
@@ -75,6 +78,12 @@ const READ_ROW = `SELECT * FROM agboss_a2a_direct_messages WHERE ${MESSAGE_KEY}`
  */
 @Injectable({ deps: [MySqlConnection], effect: "writes-db" })
 export class MySqlA2ADirectMessageRepository extends A2ADirectMessageRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = A2A_DIRECT_MESSAGE_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, A2A_DIRECT_MESSAGE_DATA_MAP);
+
   static override readonly store: StoreDescriptor = { backend: "mysql" };
 
   constructor(private readonly connection: MySqlConnection) {
