@@ -24,16 +24,17 @@ import { ActorKeyring } from '@agboss/core';
 import { ActorRewriteRecord } from '@agboss/core';
 import { AGBossError } from '@agboss/core';
 import { ApplicationContext } from '@agboss/core';
-import { BaseCheckpointSaver } from '@langchain/langgraph-checkpoint';
+import { BaseCheckpointSaver } from '@agboss/core/stores';
 import { BudgetAccount } from '@agboss/core';
 import { BudgetLimit } from '@agboss/core';
 import { BudgetUsage } from '@agboss/core';
 import { BuildStore } from '@agboss/core';
-import { ChannelVersions } from '@langchain/langgraph-checkpoint';
-import { Checkpoint } from '@langchain/langgraph-checkpoint';
-import { CheckpointListOptions } from '@langchain/langgraph-checkpoint';
-import { CheckpointMetadata } from '@langchain/langgraph-checkpoint';
-import { CheckpointTuple } from '@langchain/langgraph-checkpoint';
+import { CancelRequestArgs } from '@agboss/core/stores';
+import { ChannelVersions } from '@agboss/core/stores';
+import { Checkpoint } from '@agboss/core/stores';
+import { CheckpointListOptions } from '@agboss/core/stores';
+import { CheckpointMetadata } from '@agboss/core/stores';
+import { CheckpointTuple } from '@agboss/core/stores';
 import { ChildClaimEligibility } from '@agboss/core';
 import { ChildExecutionEnd } from '@agboss/core';
 import { ChildExecutionQueueCounts } from '@agboss/core';
@@ -72,6 +73,7 @@ import { ExecutionLeaseRepository } from '@agboss/core/stores';
 import { ExecutionRecordRepository } from '@agboss/core';
 import { ExecutionRecordStatus } from '@agboss/core';
 import { ExecutionRecordStatusQuery } from '@agboss/core/stores';
+import { ExecutionSteerEntry } from '@agboss/core';
 import { ExecutionTree } from '@agboss/core';
 import { ExecutionTree as ExecutionTree_2 } from '@agboss/core/stores';
 import { ExecutionTreeRepository } from '@agboss/core';
@@ -111,6 +113,7 @@ import { OutboundCallRepository } from '@agboss/core/stores';
 import { OutboundCallState } from '@agboss/core/stores';
 import { OutboundCallStatusQuery } from '@agboss/core/stores';
 import { Page } from '@agboss/core/stores';
+import type { PauseActor } from '@agboss/core';
 import { PauseAnswer } from '@agboss/core/stores';
 import { PauseAnswerRecord } from '@agboss/core';
 import { PauseCancellation } from '@agboss/core';
@@ -132,19 +135,23 @@ import { PauseScanAfter } from '@agboss/core/stores';
 import type { PauseSeen } from '@agboss/core/stores';
 import type { PauseTimeoutChange } from '@agboss/core/stores';
 import type { PauseUntakenResolution } from '@agboss/core/stores';
-import { PendingWrite } from '@langchain/langgraph-checkpoint';
+import type { PendingSteer } from '@agboss/core';
+import { PendingWrite } from '@agboss/core/stores';
 import { PollSchedule } from '@agboss/core/stores';
 import type { PoolConnection } from 'mysql2/promise';
 import { QueuedChildExecution } from '@agboss/core';
 import { RateLimitLease } from '@agboss/core';
 import { RateLimitRepository } from '@agboss/core';
 import { ResolvedSettings } from '@agboss/core/stores';
-import type { RunnableConfig } from '@langchain/core/runnables';
+import { RunnableConfig } from '@agboss/core/stores';
 import { SchemaSetup } from '@agboss/core/stores';
 import { ScopedTreePage } from '@agboss/core';
 import type { SecretRef } from '@agboss/core';
 import type { SetAsideMailbox } from '@agboss/core/stores';
 import { StatusContext } from '@agboss/core/stores';
+import type { SteerClaim } from '@agboss/core';
+import type { SteerRecorded } from '@agboss/core';
+import type { SteerRecording } from '@agboss/core';
 import type { StopMark } from '@agboss/core';
 import { StoreClock } from '@agboss/core';
 import { StoreDescriptor } from '@agboss/core';
@@ -442,12 +449,13 @@ export class MySqlExecutionHistoryRepository extends ExecutionHistoryRepository 
     ping(): Promise<void>;
     // (undocumented)
     query(search: ExecutionHistorySearch): Promise<Page<ExecutionHistoryRecord>>;
+    recordSteer(tenantId: string, executionId: string, entry: ExecutionSteerEntry): Promise<boolean>;
     // (undocumented)
     save(record: ExecutionHistoryRecord): Promise<void>;
 }
 
 // @public
-export class MySqlExecutionLeaseRepository extends MySqlErasureLeases {
+export class MySqlExecutionLeaseRepository extends MySqlSteerLeases {
     constructor(connection: MySqlConnection, clock: StoreClock, applicationContext: ApplicationContext);
     // (undocumented)
     acquire(tenantId: string, rootExecutionId: string, duration: Milliseconds): Promise<ExecutionLease_2 | undefined>;
@@ -585,7 +593,7 @@ export abstract class MySqlLeaseMarks extends ExecutionLeaseRepository implement
     // (undocumented)
     raiseFrameworkHold(tree: ExecutionTree_2, request: FrameworkHoldRequest, transition?: NewStatusTransition): Promise<FrameworkHold>;
     // (undocumented)
-    requestCancel(tree: ExecutionTree_2, transition?: NewStatusTransition): Promise<void>;
+    requestCancel(...input: CancelRequestArgs): Promise<boolean>;
     // (undocumented)
     requestPause(tree: ExecutionTree_2, request: PauseRequest, transition?: NewStatusTransition): Promise<void>;
     // (undocumented)
@@ -812,7 +820,7 @@ export abstract class MySqlPausePollRepository extends MySqlPauseQueryRepository
     // (undocumented)
     reschedulePoll(tenantId: string, pauseId: string, claimToken: string, schedule: PollSchedule): Promise<boolean>;
     // (undocumented)
-    resolveOnPollByTenantIdAndPauseId(tenantId: string, pauseId: string, answer: PauseAnswer, at: Date, recipients: PauseRecipients, claimToken: string): Promise<PauseRecord | undefined>;
+    resolveOnPollByTenantIdAndPauseId(tenantId: string, pauseId: string, answer: PauseAnswer, at: Date, recipients: PauseRecipients, claimToken: string, actor?: PauseActor): Promise<PauseRecord | undefined>;
     shiftForHoldByTenantIdAndPauseId(tenantId: string, pauseId: string, shift: HoldShift): Promise<PauseRecord | undefined>;
 }
 
@@ -1004,6 +1012,14 @@ export class MySqlSettingsError extends AGBossError {
 // @public
 export interface MySqlSettingsErrorOptions {
     readonly message: string;
+}
+
+// @public
+export abstract class MySqlSteerLeases extends MySqlErasureLeases {
+    claimSteer(tree: ExecutionTree, steerId: string, claimKey: string): Promise<SteerClaim | undefined>;
+    clearSteer(tree: ExecutionTree, steerId: string): Promise<PendingSteer | undefined>;
+    pendingSteerOf(tree: ExecutionTree): Promise<PendingSteer | undefined>;
+    recordSteer(tree: ExecutionTree, recording: SteerRecording): Promise<SteerRecorded>;
 }
 
 // @public

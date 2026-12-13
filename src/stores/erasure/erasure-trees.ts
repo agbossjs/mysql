@@ -76,13 +76,15 @@ const FenceKeys = z.object({
 });
 
 const MARK_ERASED = `UPDATE agboss_tree_fences SET erased_at = COALESCE(erased_at, ${DATABASE_MS}),
-    owner_id = COALESCE(owner_id, ?), thread_id = COALESCE(thread_id, ?), external_pause_reason = NULL
+    owner_id = COALESCE(owner_id, ?), thread_id = COALESCE(thread_id, ?), external_pause_reason = NULL,
+    pending_steer = NULL
   ${TREE_WHERE}`;
 
 /**
- * `erased_at` on the tree's fence row (once, the database's time) and its free-text pause reason
- * cleared: a transaction of that row alone (agbossjs/agboss#1453 decision 85) — seeded and locked,
- * then written only when there is something left to set (not erased yet, a reason, a key to fill),
+ * `erased_at` on the tree's fence row (once, the database's time) and its free text cleared — the
+ * pause's reason and the pending directive (agbossjs/agboss#1529): a transaction of that row alone
+ * (agbossjs/agboss#1453 decision 85) — seeded and locked, then written only when there is something
+ * left to set (not erased yet, a reason or a directive, a key to fill),
  * so an erasure asked again rewrites nothing. It takes no lease, mark or thread lock, so it can
  * neither deadlock with a renewal nor wait for a fenced write beyond the row's own lock. `true` when
  * this call set it.
@@ -100,7 +102,7 @@ export async function markedErased(
     await lockedFence(
       client,
       tree,
-      "erased_at IS NOT NULL AS is_erased, external_pause_reason IS NOT NULL AS has_reason, owner_id, thread_id",
+      "erased_at IS NOT NULL AS is_erased, external_pause_reason IS NOT NULL OR pending_steer IS NOT NULL AS has_reason, owner_id, thread_id",
       WRITE_LOCK,
     ),
   );

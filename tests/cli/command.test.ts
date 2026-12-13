@@ -4,7 +4,15 @@ import type { MigrateMySqlOptions } from "../../src/index.js";
 import { migrationsIn } from "../../src/migrations/files.js";
 import { migrateWith } from "../../src/migrations/migrate.js";
 import { serverUrl } from "../support/database.js";
-import { freshDatabase, historyRowsOf, leaseOf, migrationsFolder } from "../support/migrations.js";
+import {
+  freshDatabase,
+  historyRowsOf,
+  laterFile,
+  laterVersion,
+  leaseOf,
+  migrationsFolder,
+  PACKAGE_HISTORY,
+} from "../support/migrations.js";
 
 /** A command's io: the environment given, its lines kept. */
 function ioOf(
@@ -16,7 +24,7 @@ function ioOf(
 }
 
 const NEXT = migrationsIn(
-  migrationsFolder({ "0002_later.sql": "CREATE TABLE IF NOT EXISTS agboss_later (id INT);\n" }),
+  migrationsFolder({ [laterFile("later")]: "CREATE TABLE IF NOT EXISTS agboss_later (id INT);\n" }),
 );
 
 describe("agboss-mysql migrate (agbossjs/mysql#3 M1)", () => {
@@ -29,9 +37,10 @@ describe("agboss-mysql migrate (agbossjs/mysql#3 M1)", () => {
 
     expect(first.lines).toEqual([
       expect.stringMatching(/^applied 0001_baseline_0_1_3 \(t_\w+\)$/u),
+      expect.stringMatching(/^applied 0002_0_1_3_steer_fence \(t_\w+\)$/u),
     ]);
     expect(second.lines).toEqual([
-      expect.stringMatching(/^nothing to apply: 0 pending migrations, t_\w+ is at migration 1$/u),
+      expect.stringMatching(/^nothing to apply: 0 pending migrations, t_\w+ is at migration 2$/u),
     ]);
     expect([...first.errors, ...second.errors]).toEqual([]);
   });
@@ -44,8 +53,8 @@ describe("agboss-mysql migrate (agbossjs/mysql#3 M1)", () => {
     expect(await runCommand(["migrate", "--table-prefix=b_"], io)).toBe(ExitCode.Ok);
 
     expect(io.lines[0]).toMatch(/\(t_\w+, tables a_agboss_\*\)$/u);
-    expect(await historyRowsOf(url, "a_")).toHaveLength(1);
-    expect(await historyRowsOf(url, "b_")).toHaveLength(1);
+    expect(await historyRowsOf(url, "a_")).toEqual(PACKAGE_HISTORY);
+    expect(await historyRowsOf(url, "b_")).toEqual(PACKAGE_HISTORY);
   });
 
   it("M1: --url is refused in any form, its value never printed; nothing runs", async () => {
@@ -124,7 +133,7 @@ describe("agboss-mysql migrate (agbossjs/mysql#3 M1)", () => {
     expect(await runCommand(["migrate"], unreachable)).toBe(ExitCode.Failed);
 
     expect(tooNew.errors[0]).toMatch(
-      /^agboss-mysql: the migration failed — the MySQL schema is at migration 2/u,
+      `agboss-mysql: the migration failed — the MySQL schema is at migration ${String(laterVersion())}`,
     );
     expect(unreachable.errors[0]).toContain("the migration failed");
     expect([...unreachable.lines, ...unreachable.errors].join("\n")).not.toContain("s3cret-pw");

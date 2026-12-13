@@ -11,6 +11,7 @@ eslint.tests.js
 knip.jsonc
 LICENSE
 migrations
+NOTICE
 .npmrc
 .nvmrc
 package-lock.json

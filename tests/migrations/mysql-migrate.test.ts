@@ -15,7 +15,12 @@ import {
   connectionTo,
   freshDatabase,
   historyRowsOf,
+  laterFile,
+  laterRow,
+  laterVersion,
   migrationsFolder,
+  NEWEST,
+  PACKAGE_HISTORY,
   rejectionOf,
   tablesOf,
   untilWaiting,
@@ -29,14 +34,12 @@ import {
  * the next run completes it. Every wait is seen on the server (`performance_schema`), never timed.
  */
 
-const BASELINE = "1:baseline_0_1_3:applied";
-
 /** The database a URL names. */
 const databaseOf = (url: string): string => new URL(url).pathname.slice(1);
 
-/** A migration 0002 that blocks on the user lock `block` between its two tables. */
+/** A migration after the package's that blocks on the user lock `block` between its two tables. */
 const blockedOn = (block: string): Record<string, string> => ({
-  "0002_interrupted.sql": [
+  [laterFile("interrupted")]: [
     "-- a test's migration: it waits for a lock the test holds between its two statements",
     "CREATE TABLE IF NOT EXISTS agboss_half_a (id INT PRIMARY KEY);",
     `SELECT GET_LOCK('${block}', 600);`,
@@ -74,10 +77,10 @@ describe("agbossjs/mysql#3 AC1: migrateMySql", () => {
       expect(await tablesOf(url)).toEqual([]);
       await holder.query("SELECT RELEASE_LOCK(?)", [lock]);
       const reports = await Promise.all(runs);
-      expect(reports.map((report) => report.applied.length).sort()).toEqual([0, 0, 1]);
-      expect(await historyRowsOf(url)).toEqual([BASELINE]);
+      expect(reports.map((report) => report.applied.length).sort()).toEqual([0, 0, NEWEST]);
+      expect(await historyRowsOf(url)).toEqual(PACKAGE_HISTORY);
 
-      // an interruption in the middle of migration 2: its session killed between two DDL statements
+      // an interruption in the middle of the next migration: its session killed between two DDL statements
       const block = `t_block_${randomBytes(6).toString("hex")}`;
       const files = migrationsIn(migrationsFolder(blockedOn(block)));
       await holder.query("SELECT GET_LOCK(?, 0)", [block]);
@@ -85,21 +88,27 @@ describe("agbossjs/mysql#3 AC1: migrateMySql", () => {
       await untilWaiting(observer, block, 1);
       await observer.query(`KILL ${String(await waiterOf(observer, block))}`);
       expect(await interrupted).toBeInstanceOf(Error);
-      expect(await historyRowsOf(url)).toEqual([BASELINE, "2:interrupted:applying"]);
+      expect(await historyRowsOf(url)).toEqual([
+        ...PACKAGE_HISTORY,
+        laterRow("interrupted", "applying"),
+      ]);
       expect(await tablesOf(url)).toContain("agboss_half_a");
       expect(await tablesOf(url)).not.toContain("agboss_half_b");
 
       // the start refuses the half-made schema
       const refused = await rejectionOf(checkedStart(url, files));
       expect(refused).toBeInstanceOf(MySqlMigrationIncompleteError);
-      expect(refused).toMatchObject({ code: "mysql.migration-incomplete", version: 2 });
+      expect(refused).toMatchObject({
+        code: "mysql.migration-incomplete",
+        version: laterVersion(),
+      });
       expect(String(refused)).toContain("re-run `agboss migrate db`");
 
       // the next run completes it, and the start passes
       await holder.query("SELECT RELEASE_LOCK(?)", [block]);
       const completed = await migrateWith({ url }, files);
-      expect(completed.applied).toEqual([{ version: 2, name: "interrupted" }]);
-      expect(await historyRowsOf(url)).toEqual([BASELINE, "2:interrupted:applied"]);
+      expect(completed.applied).toEqual([{ version: laterVersion(), name: "interrupted" }]);
+      expect(await historyRowsOf(url)).toEqual([...PACKAGE_HISTORY, laterRow("interrupted")]);
       expect(await tablesOf(url)).toContain("agboss_half_b");
       await expect(checkedStart(url, files)).resolves.toBeUndefined();
     } finally {
@@ -112,20 +121,21 @@ describe("agbossjs/mysql#3 AC1: migrateMySql", () => {
     const url = await freshDatabase();
     const files = migrationsIn(
       migrationsFolder({
-        "0002_broken.sql":
+        [laterFile("broken")]:
           "CREATE TABLE IF NOT EXISTS agboss_made (id INT);\nSELECT no_such_function();\nCREATE TABLE agboss_never (id INT);\n",
       }),
     );
 
     await expect(migrateWith({ url }, files)).rejects.toThrow(/no_such_function/u);
 
-    expect(await historyRowsOf(url)).toEqual([BASELINE, "2:broken:applying"]);
+    expect(await historyRowsOf(url)).toEqual([...PACKAGE_HISTORY, laterRow("broken", "applying")]);
     const connection = await connectionTo(url);
     try {
       const [rows] = await connection.query(
-        "SELECT checksum, applied_at FROM agboss_migrations WHERE version = 2",
+        "SELECT checksum, applied_at FROM agboss_migrations WHERE version = ?",
+        [laterVersion()],
       );
-      expect(rows).toEqual([{ checksum: files[1]?.checksum, applied_at: null }]);
+      expect(rows).toEqual([{ checksum: files[NEWEST]?.checksum, applied_at: null }]);
     } finally {
       await connection.end();
     }
@@ -135,17 +145,17 @@ describe("agbossjs/mysql#3 AC1: migrateMySql", () => {
   it("an interrupted migration whose file changed since is not applied again: MySqlMigrationChangedError", async () => {
     const url = await freshDatabase();
     const broken = migrationsFolder({
-      "0002_fixed_later.sql": "CREATE TABLE agboss_x (id INT);\nSELECT no_such_function();\n",
+      [laterFile("fixed_later")]: "CREATE TABLE agboss_x (id INT);\nSELECT no_such_function();\n",
     });
     await rejectionOf(migrateWith({ url }, migrationsIn(broken)));
     const edited = migrationsFolder({
-      "0002_fixed_later.sql": "CREATE TABLE agboss_y (id INT);\n",
+      [laterFile("fixed_later")]: "CREATE TABLE agboss_y (id INT);\n",
     });
 
     const error = await rejectionOf(migrateWith({ url }, migrationsIn(edited)));
 
     expect(error).toBeInstanceOf(MySqlMigrationChangedError);
-    expect(error).toMatchObject({ version: 2, migration: "fixed_later" });
+    expect(error).toMatchObject({ version: laterVersion(), migration: "fixed_later" });
     expect(await tablesOf(url)).not.toContain("agboss_y");
   });
 });

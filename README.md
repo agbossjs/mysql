@@ -19,7 +19,7 @@ MariaDB, TiDB, Vitess and MySQL older than 8.0.22 are refused at start (`MySqlUn
 npm install @agboss/mysql
 ```
 
-Peer dependency: `@agboss/core` `0.1.2` (released together). Dependencies: `mysql2`, `zod`.
+Peer dependency: `@agboss/core` `^0.1.3` (released together). Dependencies: `mysql2`, `zod`.
 
 ## 1. Name the database
 

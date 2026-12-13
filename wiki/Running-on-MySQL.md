@@ -18,8 +18,9 @@ npm install @agboss/core @agboss/mysql
 ```
 
 `@agboss/mysql` is released with the core as one train and has the core's version: it declares the peer
-dependency `@agboss/core` of its release and is built and tested against that core on npm. Its own
-dependencies are `mysql2` and `zod`. MySQL 8.4 LTS is what its CI runs on; 8.0.22 is the oldest it
+dependency `@agboss/core` of its release (`^0.1.3`) and is built and tested against that core on npm.
+Its own dependencies are `mysql2` and `zod`; no `@langchain/*` package — the checkpoint saver extends the
+core's `BaseCheckpointSaver` from `@agboss/core/stores` (agbossjs/agboss#1553). MySQL 8.4 LTS is what its CI runs on; 8.0.22 is the oldest it
 starts on. MariaDB, TiDB, Vitess and older MySQL are refused at start (`mysql.unsupported-version`).
 
 ## Name the database
@@ -115,7 +116,10 @@ upgrade that changes the schema is **stop → migrate → deploy**
 lease, the run refuses (`mysql.live-leases`) unless `--allow-live-leases`. MySQL commits each DDL statement
 on its own, so each migration's history row is `applying` before its first statement and `applied` after
 its last, and a run that finds `applying` completes it; the start refuses a schema left so
-(`mysql.migration-incomplete`).
+(`mysql.migration-incomplete`). MySQL has no `ADD COLUMN IF NOT EXISTS` nor `CREATE INDEX IF NOT EXISTS`:
+a migration that alters a table asks `information_schema` first and runs the change only when it is not
+there (`0002_0_1_3_steer_fence`: `pending_steer` on the tree fences, the index of a pause's id), so it
+reruns.
 
 ## How the stores are proved
 

@@ -1,16 +1,16 @@
 import { Injectable } from "@agboss/core";
-import { stepOf } from "@agboss/core/stores";
-import type { RunnableConfig } from "@langchain/core/runnables";
 import {
   BaseCheckpointSaver,
   copyCheckpoint,
+  stepOf,
   type ChannelVersions,
   type Checkpoint,
   type CheckpointListOptions,
   type CheckpointMetadata,
   type CheckpointTuple,
   type PendingWrite,
-} from "@langchain/langgraph-checkpoint";
+  type RunnableConfig,
+} from "@agboss/core/stores";
 import { MySqlConnection } from "../connection/mysql-connection.js";
 import { changesOf, firstRowOf, rowsOf } from "../connection/query.js";
 import { checkTreeNotErased } from "./cancel-fence.js";

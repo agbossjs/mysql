@@ -9,7 +9,7 @@ import {
   type EffectKey,
 } from "@agboss/core/stores";
 import { z } from "zod";
-import { changesOf, type Queryable } from "../connection/query.js";
+import { changesOf, firstRowOf, type Queryable } from "../connection/query.js";
 import { Flag } from "./rows.js";
 import { appendStatus } from "./status-log.js";
 import { STORE_NOW } from "./store-time.js";
@@ -41,23 +41,60 @@ const MARK = `UPDATE agboss_tree_fences SET cancel_requested_at = COALESCE(cance
 
 const MarkedRow = z.object({ is_marked: Flag });
 
-/** Marks the tree's cancel in the caller's transaction: once — a repeat changes nothing. */
+/**
+ * The guards of a bound cancel (agbossjs/agboss#1552), each a constant of its own so the mutation
+ * shard drops it: the tree is held, no lift is latched, and its hold is the epoch the caller saw
+ * (`hold_epoch` is never reset, so the epoch alone would also match a tree already lifted).
+ */
+const HELD = "AND hold_reason IS NOT NULL";
+const UNLIFTED = "AND lift_at IS NULL";
+const AT_EPOCH = "AND hold_epoch = ?";
+
+/**
+ * The row of a bound cancel, locked only while it holds the tree at the epoch: InnoDB finds the row
+ * by its key, waits for its lock and evaluates the guards on the latest committed version (a locking
+ * read at `READ COMMITTED`; a row that does not match is unlocked at once), so the decision is the
+ * one under the row's lock. No row: the tree is not held — and none is seeded.
+ */
+const LOCK_HELD_AT = `SELECT cancel_requested_at IS NOT NULL AS is_marked FROM agboss_tree_fences
+  ${TREE_WHERE} ${HELD} ${UNLIFTED} ${AT_EPOCH} ${WRITE_LOCK}`;
+
+/** What a cancel writes, and the hold epoch it is bound to (agbossjs/agboss#1552), if any. */
+interface CancelWrite {
+  readonly now: number | null;
+  readonly at: Date;
+  readonly transition?: NewStatusTransition | undefined;
+  readonly expectedHoldEpoch?: number | undefined;
+}
+
+/** The locked row's mark: seeded first for a plain cancel; for a bound one never seeded, `undefined` when not held at the epoch. */
+async function lockedForCancel(client: Queryable, tree: Tree, write: CancelWrite) {
+  const epoch = write.expectedHoldEpoch;
+  if (epoch === undefined)
+    return MarkedRow.parse(
+      await lockedFence(client, tree, "cancel_requested_at IS NOT NULL AS is_marked", WRITE_LOCK),
+    );
+  const row = await firstRowOf(client, LOCK_HELD_AT, [tree.tenantId, tree.rootExecutionId, epoch]);
+  return row === undefined ? undefined : MarkedRow.parse(row);
+}
+
+/**
+ * Marks the tree's cancel in the caller's transaction: once — a repeat changes nothing. Bound to a
+ * hold epoch, only while the row holds the tree at it with no lift latched; otherwise `false` and
+ * nothing written — no seed, no mark, no history.
+ */
 export async function markCancel(
   client: Queryable,
   tree: Tree,
-  write: {
-    readonly now: number | null;
-    readonly at: Date;
-    readonly transition?: NewStatusTransition | undefined;
-  },
-): Promise<void> {
-  const locked = MarkedRow.parse(
-    await lockedFence(client, tree, "cancel_requested_at IS NOT NULL AS is_marked", WRITE_LOCK),
-  );
+  write: CancelWrite,
+): Promise<boolean> {
+  const locked = await lockedForCancel(client, tree, write);
+  if (locked === undefined) return false;
   await changesOf(client, MARK, [write.now, tree.tenantId, tree.rootExecutionId]);
   // the mark and its history row are one transaction (#1341d), written only when this call set it
   if (write.transition !== undefined && !locked.is_marked)
     await appendStatus(client, write.transition, write.at);
+  return true;
 }
 
 /** The one read of a fenced write: the marks and the erasure. */

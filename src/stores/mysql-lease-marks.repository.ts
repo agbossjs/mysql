@@ -3,6 +3,7 @@ import {
   ClusterLeaseSyncOutcome,
   ExecutionLeaseRepository,
   MirroredLeaseState,
+  type CancelRequestArgs,
   type ClusterLeaseMirror,
   type ClusterLeaseTake,
   type ClusterLeaseSync,
@@ -83,11 +84,12 @@ export abstract class MySqlLeaseMarks
     return { token: row.token, holderInstanceId: row.holder_instance_id, state };
   }
 
-  requestCancel(tree: ExecutionTree, transition?: NewStatusTransition): Promise<void> {
-    const now = storeNowOf(this.clock);
-    return this.connection.pool.inTransaction((session) =>
-      markCancel(session, tree, { now, at: this.clock.now(), transition }),
-    );
+  requestCancel(...[tree, transition, options]: CancelRequestArgs): Promise<boolean> {
+    const write = {
+      ...{ now: storeNowOf(this.clock), at: this.clock.now(), transition },
+      expectedHoldEpoch: options?.expectedHoldEpoch,
+    };
+    return this.connection.pool.inTransaction((session) => markCancel(session, tree, write));
   }
 
   isCancelRequested(tree: ExecutionTree): Promise<boolean> {

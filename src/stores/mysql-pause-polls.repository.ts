@@ -1,4 +1,4 @@
-import type { PauseRecord } from "@agboss/core";
+import type { PauseActor, PauseRecord } from "@agboss/core";
 import {
   holdShiftChange,
   type HoldShift,
@@ -84,14 +84,14 @@ export abstract class MySqlPausePollRepository extends MySqlPauseQueryRepository
     at: Date,
     recipients: PauseRecipients,
     claimToken: string,
+    actor?: PauseActor,
   ): Promise<PauseRecord | undefined> {
     return new PausePollChanges(this.connection.pool).resolve(
-      tenantId,
-      pauseId,
+      { tenantId, pauseId },
       answer,
       at,
       recipients,
-      claimToken,
+      { claimToken, actor },
     );
   }
 }

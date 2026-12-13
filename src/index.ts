@@ -60,6 +60,7 @@ export { MySqlExecutionLeaseRepository } from "./stores/mysql-execution-lease.re
 // the layers `MySqlExecutionLeaseRepository` is built on (its public type names them)
 export { MySqlLeaseMarks } from "./stores/mysql-lease-marks.repository.js";
 export { MySqlErasureLeases } from "./stores/mysql-erasure-leases.repository.js";
+export { MySqlSteerLeases } from "./stores/mysql-steer-leases.repository.js";
 export { MySqlExecutionTreeRepository } from "./stores/mysql-execution-tree.repository.js";
 export { MySqlExecutionRecordRepository } from "./stores/mysql-execution-record.repository.js";
 export { MySqlPausedExecutionRepository } from "./stores/mysql-paused-execution.repository.js";

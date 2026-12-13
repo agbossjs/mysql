@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import mysql from "mysql2/promise";
 import { afterAll } from "vitest";
-import { PACKAGE_MIGRATIONS } from "../../src/migrations/files.js";
+import { migrationsIn, PACKAGE_MIGRATIONS } from "../../src/migrations/files.js";
 import { onDatabase, serverUrl, urlOnDatabase } from "./database.js";
 
 /**
@@ -12,6 +12,29 @@ import { onDatabase, serverUrl, urlOnDatabase } from "./database.js";
  * migrations a test writes (a copy of the package's, changed), the history and the tables as rows —
  * all removed after the file.
  */
+
+/** The package's migrations, in order (0.1.3: the baseline and 0002), and the newest one's version. */
+export const PACKAGE_FILES = migrationsIn();
+export const NEWEST = PACKAGE_FILES.length;
+
+/** The version of the `n`-th migration a test writes after the package's (1: the next one). */
+export const laterVersion = (n = 1): number => NEWEST + n;
+
+/** `NNNN_<name>.sql` of the `n`-th migration a test writes after the package's. */
+export const laterFile = (name: string, n = 1): string =>
+  `${String(laterVersion(n)).padStart(4, "0")}_${name}.sql`;
+
+/** The history of a database the package migrated, as `historyRowsOf` reads it. */
+export const PACKAGE_HISTORY: readonly string[] = PACKAGE_FILES.map(
+  (file) => `${String(file.version)}:${file.name}:applied`,
+);
+
+/** What a run that applied every migration of the package reports in `applied`. */
+export const PACKAGE_APPLIED = PACKAGE_FILES.map(({ version, name }) => ({ version, name }));
+
+/** A history row of a test's later migration: `version:name:status`. */
+export const laterRow = (name: string, status = "applied", n = 1): string =>
+  `${String(laterVersion(n))}:${name}:${status}`;
 
 const databases: string[] = [];
 const folders: string[] = [];

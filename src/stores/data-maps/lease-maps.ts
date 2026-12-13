@@ -36,7 +36,7 @@ export const EXECUTION_LEASE_DATA_MAP: DataMap = {
         [Thread]: "thread_id",
       },
       {
-        [Payload]: "external_pause_reason",
+        [Payload]: "external_pause_reason, pending_steer",
         [None]:
           "tenant_id, root_execution_id, cancel_requested_at, stop_requested_at, stop_mode, is_externally_paused, external_pause_mode, fenced_through_token, erased_at, held_at, lift_at, hold_epoch, hold_reason, hold_build, owner_id, thread_id, is_held",
       },

@@ -9,8 +9,13 @@ import { checkSchema } from "../../src/migrations/schema-check.js";
 import {
   freshDatabase,
   historyRowsOf,
+  laterFile,
+  laterRow,
+  laterVersion,
   leaseOf,
   migrationsFolder,
+  NEWEST,
+  PACKAGE_HISTORY,
   rejectionOf,
 } from "../support/migrations.js";
 
@@ -21,15 +26,15 @@ import {
  * `SYSDATE(3)`); a start with `SchemaSetup.MigrateOnStart` waits for the leases to lapse first.
  */
 
-/** A later release's migration (0002, a test's own file). */
+/** A later release's migration (after the package's, a test's own file). */
 const FILES = migrationsIn(
   migrationsFolder({
-    "0002_next_for_1104.sql": "CREATE TABLE IF NOT EXISTS agboss_next_for_1104 (id INT);\n",
+    [laterFile("next_for_1104")]: "CREATE TABLE IF NOT EXISTS agboss_next_for_1104 (id INT);\n",
   }),
 );
-const NEWEST = "2:next_for_1104:applied";
+const NEWEST_ROW = laterRow("next_for_1104");
 
-/** A database at the baseline: a release before the one that adds 0002. */
+/** A database the package migrated: a release before the one that adds the test's migration. */
 async function atBaseline(): Promise<string> {
   const url = await freshDatabase();
   await migrateMySql({ url });
@@ -54,7 +59,7 @@ describe("#1104: a run refuses while an execution lease is live", () => {
     expect(String(error)).toContain("3 live execution lease(s) held by pod-a, pod-b");
     expect(String(error)).toContain("--allow-live-leases");
     expect(String(error)).toContain("allowLiveLeases: true");
-    expect((await historyRowsOf(url)).at(-1)).toBe("1:baseline_0_1_3:applied");
+    expect((await historyRowsOf(url)).at(-1)).toBe(PACKAGE_HISTORY.at(-1));
   });
 
   it("at most 5 holders are named, the count is all of them", async () => {
@@ -78,7 +83,7 @@ describe("#1104: a run refuses while an execution lease is live", () => {
 
     const report = await migrateWith({ url }, FILES);
 
-    expect(report.applied.map((migration) => migration.version)).toEqual([2]);
+    expect(report.applied.map((migration) => migration.version)).toEqual([laterVersion()]);
   });
 
   it("each flag alone keeps a lease out of the count (the other two unset)", async () => {
@@ -99,7 +104,7 @@ describe("#1104: a run refuses while an execution lease is live", () => {
 
     const report = await migrateWith({ url, allowLiveLeases: true }, FILES);
 
-    expect(report.applied.map((migration) => migration.version)).toEqual([2]);
+    expect(report.applied.map((migration) => migration.version)).toEqual([laterVersion()]);
   });
 
   it("nothing to apply is no refusal, live leases or not", async () => {
@@ -110,7 +115,7 @@ describe("#1104: a run refuses while an execution lease is live", () => {
   });
 
   it("a first migrate (no applied migration, no lease table yet) looks at no lease", async () => {
-    expect((await migrateMySql({ url: await freshDatabase() })).applied).toHaveLength(1);
+    expect((await migrateMySql({ url: await freshDatabase() })).applied).toHaveLength(NEWEST);
   });
 
   it("the leases are the run's prefix's: another prefix's live lease does not refuse it", async () => {
@@ -153,7 +158,7 @@ describe("#1104: a start that migrates and the live leases", () => {
 
     await startOf(url, { leaseWait: { maxMs: 20_000, pollMs: 200 } });
 
-    expect((await historyRowsOf(url)).at(-1)).toBe(NEWEST);
+    expect((await historyRowsOf(url)).at(-1)).toBe(NEWEST_ROW);
   });
 
   it("the old pod alive: refused with MySqlLiveLeasesError after the counted looks, nothing applied", async () => {
@@ -163,7 +168,7 @@ describe("#1104: a start that migrates and the live leases", () => {
     const error = await rejectionOf(startOf(url));
 
     expect(error).toMatchObject({ code: "mysql.live-leases", count: 1, holders: ["old-pod"] });
-    expect((await historyRowsOf(url)).at(-1)).toBe("1:baseline_0_1_3:applied");
+    expect((await historyRowsOf(url)).at(-1)).toBe(PACKAGE_HISTORY.at(-1));
   });
 
   it("allowLiveLeases: the start migrates over the live lease at once", async () => {
@@ -172,7 +177,7 @@ describe("#1104: a start that migrates and the live leases", () => {
 
     await startOf(url, { allowLiveLeases: true, leaseWait: { maxMs: 1, pollMs: 1 } });
 
-    expect((await historyRowsOf(url)).at(-1)).toBe(NEWEST);
+    expect((await historyRowsOf(url)).at(-1)).toBe(NEWEST_ROW);
   });
 
   it("no migration pending: a restart with a live lease starts at once", async () => {

@@ -3,7 +3,7 @@ import type {
   Checkpoint,
   CheckpointMetadata,
   CheckpointTuple,
-} from "@langchain/langgraph-checkpoint";
+} from "@agboss/core/stores";
 import { z } from "zod";
 import { rowsOf, type Queryable } from "../../connection/query.js";
 import { configOf } from "./checkpoint-keys.js";

@@ -1,9 +1,9 @@
-import type { RunnableConfig } from "@langchain/core/runnables";
 import {
   emptyCheckpoint,
   type CheckpointTuple,
   type PendingWrite,
-} from "@langchain/langgraph-checkpoint";
+  type RunnableConfig,
+} from "@agboss/core/stores";
 import { ExecutionError } from "@agboss/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { MySqlConnection } from "../../src/connection/mysql-connection.js";

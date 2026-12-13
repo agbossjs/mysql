@@ -4,7 +4,7 @@ import {
   type NewStatusTransition,
   type ThreadStatusTransition,
 } from "@agboss/core";
-import { ActorShape, type StatusContext } from "@agboss/core/stores";
+import { ActorShape, transitionOf, type StatusContext } from "@agboss/core/stores";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../connection/query.js";
 import { guardedValue } from "./actors/mysql-actors.js";
@@ -63,12 +63,6 @@ export function transitionOfRow(row: unknown): ThreadStatusTransition {
   };
 }
 
-/** The statuses a stop or a cancel under way keeps the thread in while its record moves through `running`. */
-const ENDING: readonly (ThreadStatus | undefined)[] = [
-  ThreadStatus.Stopping,
-  ThreadStatus.Cancelling,
-];
-
 /** The reason, actor and lease token of a command's context, those it gave. */
 const detailsOf = (context: StatusContext | undefined) => ({
   ...(context?.reason === undefined ? {} : { reason: context.reason }),
@@ -77,26 +71,11 @@ const detailsOf = (context: StatusContext | undefined) => ({
 });
 
 /**
- * The row a status change writes, or `undefined` when it changes nothing: a repeated command, or a
- * write that leaves the thread's status as it was, is not a transition; a stop or cancel under way
- * moves its record through `running` while it ends, and the thread is still stopping or cancelling.
+ * The row a status change writes, or `undefined` when it changes nothing: the core's rule (a repeated command, a write
+ * that leaves the status as it was — never a steer's, whose row is the event itself, agbossjs/agboss#1529 —, a stop or
+ * cancel under way moving its record through `running`).
  */
-export function transitionOf(
-  next: NewStatusTransition,
-  last: ThreadStatusTransition | undefined,
-  at: Date,
-): ThreadStatusTransition | undefined {
-  if (last?.toStatus === next.toStatus) return undefined;
-  if (next.toStatus === ThreadStatus.Running && ENDING.includes(last?.toStatus)) return undefined;
-  const { reason, actor, leaseToken, ...base } = next;
-  return {
-    ...base,
-    seq: (last?.seq ?? 0) + 1,
-    fromStatus: last?.toStatus ?? null,
-    ...detailsOf({ reason, actor, leaseToken }),
-    at,
-  };
-}
+export { transitionOf };
 
 /** The thread status each record status makes, and what made it when no command says so. */
 const RECORD_STATUS: Readonly<
@@ -142,7 +121,7 @@ function triggerOf(
 }
 
 /** The thread's last row, read inside the caller's transaction (after the thread's lock). */
-async function lastOf(
+export async function lastStatusOf(
   client: Queryable,
   thread: Thread,
 ): Promise<ThreadStatusTransition | undefined> {
@@ -170,7 +149,7 @@ export async function appendStatus(
   at: Date,
 ): Promise<void> {
   await lockThread(client, next);
-  const written = transitionOf(next, await lastOf(client, next), at);
+  const written = transitionOf(next, await lastStatusOf(client, next), at);
   if (written === undefined) return;
   // the actor of the change as the write guard keeps it: an anonymised actor never comes back under its id (#1471)
   const actor =
@@ -211,7 +190,7 @@ export async function appendRecordStatus(
   const next = recordTransitionOf(
     thread,
     write.status,
-    await lastOf(client, thread),
+    await lastStatusOf(client, thread),
     write.context,
   );
   if (next !== undefined) await appendStatus(client, next, write.at);

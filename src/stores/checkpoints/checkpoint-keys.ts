@@ -1,10 +1,10 @@
-import type { RunnableConfig } from "@langchain/core/runnables";
 import {
-  WRITES_IDX_MAP,
+  DEFAULT_TENANT_ID,
+  rootExecutionIdOf,
   type CheckpointListOptions,
   type CheckpointTuple,
-} from "@langchain/langgraph-checkpoint";
-import { DEFAULT_TENANT_ID, rootExecutionIdOf } from "@agboss/core/stores";
+  type RunnableConfig,
+} from "@agboss/core/stores";
 import { z } from "zod";
 import { rowsOf, type Queryable } from "../../connection/query.js";
 
@@ -181,6 +181,17 @@ export const matchesMetadata = (
   return Object.entries(options.filter ?? {}).every(([key, value]) => metadata[key] === value);
 };
 
+/**
+ * Special channels (errors, scheduled, interrupts, resumes) get fixed negative indexes: LangGraph's map, as the core's
+ * SQLite saver restates it (agbossjs/agboss#1553: no `@langchain/*` import outside `@agboss/core/stores`).
+ */
+const SPECIAL_WRITE_INDEXES: Readonly<Record<string, number>> = {
+  __error__: -1,
+  __scheduled__: -2,
+  __interrupt__: -3,
+  __resume__: -4,
+};
+
 /** The index of the `position`-th write of a task to `channel` (special channels: LangGraph's map, negative). */
 export const writeIndexOf = (channel: string, position: number): number =>
-  WRITES_IDX_MAP[channel] ?? position;
+  SPECIAL_WRITE_INDEXES[channel] ?? position;

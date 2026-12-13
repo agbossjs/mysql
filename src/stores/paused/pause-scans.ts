@@ -165,7 +165,7 @@ export class PauseScans {
    * The page of the pauses `filter` selects — of `tenantId`, or (none given) of every tenant — by
    * `seq`. Only the conditions the filter names are in the statement, so each reads its own index:
    * the tenant's by `agboss_pauses_by_tenant`, an assignee by the multi-valued index on the record's
-   * `assignees` (`MEMBER OF`: any member of a pool matches), an external reference and a channel by theirs, a
+   * `assignees` (`MEMBER OF`: any member of a pool matches), an external reference, a channel and an id by theirs, a
    * status alone by `agboss_pauses_by_status`.
    */
   async #page(
@@ -189,6 +189,8 @@ export class PauseScans {
     if (filter.channel !== undefined) add("channel = ?", filter.channel);
     if (filter.assignee !== undefined) add("? MEMBER OF (assignees)", filter.assignee);
     if (filter.externalRef !== undefined) add("external_ref = ?", filter.externalRef);
+    // agbossjs/agboss#1520: a channel transport learns a pause's tenant from its id, on `agboss_pauses_by_pause_id`
+    if (filter.pauseId !== undefined) add("pause_id = ?", filter.pauseId);
     values.push(limit + 1);
     const rows = await rowsOf(
       this.pool,

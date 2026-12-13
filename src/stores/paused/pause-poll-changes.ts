@@ -1,4 +1,4 @@
-import type { PauseRecord } from "@agboss/core";
+import type { PauseActor, PauseRecord } from "@agboss/core";
 import {
   claimPollChange,
   releasePollChange,
@@ -58,17 +58,20 @@ export class PausePollChanges {
     return released !== undefined;
   }
 
-  /** `Pending → Resolved` with the answer the poll found, for the holder of `claimToken`, before the deadline. */
+  /**
+   * `Pending → Resolved` with the answer the poll found, for the holder of `claimToken`, before the
+   * deadline; `actor` who answered (agbossjs/agboss#1520), kept through the actor write guard and in
+   * the row's `actor_ids` (`transitioned`).
+   */
   resolve(
-    tenantId: string,
-    pauseId: string,
+    key: { readonly tenantId: string; readonly pauseId: string },
     answer: PauseAnswer,
     at: Date,
     recipients: PauseRecipients,
-    claimToken: string,
+    poll: { readonly claimToken: string; readonly actor?: PauseActor | undefined },
   ): Promise<PauseRecord | undefined> {
-    return transitioned(this.pool, { tenantId, pauseId }, (pause) =>
-      resolveOnPollChange(pause, claimToken, answer, at, recipients),
+    return transitioned(this.pool, key, (pause) =>
+      resolveOnPollChange(pause, poll.claimToken, answer, at, recipients, poll.actor),
     );
   }
 }

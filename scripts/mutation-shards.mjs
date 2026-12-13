@@ -11,7 +11,8 @@ const CONFORMANCE = "tests/conformance/mysql-store-conformance.test.ts";
 export const SHARDS = {
   // the lease in SQL: tokens, expiry, finish, yield and reclaim, the database's own clock, the tree's
   // fence row (cancel, stop, pause, hold, erasure), the status history's thread lock, and the fence
-  // every fencing write checks in its own transaction
+  // every fencing write checks in its own transaction; the bound cancel (agbossjs/agboss#1552) and the
+  // pending steer on the fence row (agbossjs/agboss#1529)
   fencing: {
     timeoutMS: 120_000,
     mutate: [
@@ -25,6 +26,9 @@ export const SHARDS = {
       "src/stores/fence.ts",
       "src/stores/cancel-fence.ts",
       "src/stores/store-time.ts",
+      "src/stores/mysql-steer-leases.repository.ts",
+      "src/stores/steer-fence.ts",
+      "src/stores/steer-rules.ts",
     ],
     tests: [
       CONFORMANCE,
@@ -38,6 +42,9 @@ export const SHARDS = {
       "tests/stores/database-time.test.ts",
       "tests/stores/store-time.test.ts",
       "tests/stores/clock-authority.test.ts",
+      "tests/stores/bound-cancel.test.ts",
+      "tests/stores/steer*.test.ts",
+      "tests/erasure/steer-erasure.test.ts",
     ],
   },
   // the fenced effect and the outbound call: one effect per key, the business key's lock and
@@ -113,8 +120,21 @@ export const SHARDS = {
       "src/stores/erasure/erase-by-map.ts",
       "src/stores/erasure/erase-select.ts",
       "src/stores/data-maps/*.ts",
+      // phase 2's mark of a tree: erased once, its free text (a pause's reason, a pending steer) cleared
+      "src/stores/erasure/erasure-trees.ts",
     ],
     tests: [CONFORMANCE, "tests/erasure/*.test.ts"],
+  },
+  // the operators' directives in the history (agbossjs/agboss#1529): merged by id under the row's lock, kept by
+  // a save and a compaction with their actors' ids
+  "execution-history": {
+    timeoutMS: 120_000,
+    mutate: ["src/stores/history/history-steers.ts", "src/stores/history/history-writes.ts"],
+    tests: [
+      CONFORMANCE,
+      "tests/stores/execution-history*.test.ts",
+      "tests/erasure/steered-actor.test.ts",
+    ],
   },
   // an actor's anonymisation (agbossjs/mysql#3, decision 118): the write guard, the tenant's actor lock, the drain by
   // `idx_actor_ids`, a mailbox moved or merged

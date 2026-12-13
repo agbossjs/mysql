@@ -17,7 +17,12 @@ import {
   connectionTo,
   freshDatabase,
   historyRowsOf,
+  laterFile,
+  laterVersion,
   migrationsFolder,
+  NEWEST,
+  PACKAGE_APPLIED,
+  PACKAGE_HISTORY,
   rejectionOf,
   tablesOf,
   untilNoOtherSession,
@@ -26,15 +31,15 @@ import {
 
 /** One migration run (`migrateWith`) beyond AC1: what it creates, what it refuses, its lock and its session. */
 
-const BASELINE = "1:baseline_0_1_3:applied";
 const databaseOf = (url: string): string => new URL(url).pathname.slice(1);
+const SECOND_RELEASE = "CREATE TABLE IF NOT EXISTS agboss_second_release (id INT);\n";
 const LATER = {
-  "0002_second_release.sql": "CREATE TABLE IF NOT EXISTS agboss_second_release (id INT);\n",
-  "0003_third_release.sql": "CREATE TABLE IF NOT EXISTS agboss_third_release (id INT);\n",
+  [laterFile("second_release")]: SECOND_RELEASE,
+  [laterFile("third_release", 2)]: "CREATE TABLE IF NOT EXISTS agboss_third_release (id INT);\n",
 };
 
 describe("migrateMySql: a run and the next", () => {
-  it("M1: the first run applies the baseline, a second applies nothing and changes nothing", async () => {
+  it("M1: the first run applies the package's migrations, a second applies nothing and changes nothing", async () => {
     const url = await freshDatabase();
 
     const first = await migrateMySql({ url });
@@ -44,8 +49,8 @@ describe("migrateMySql: a run and the next", () => {
     expect(first).toEqual({
       database: databaseOf(url),
       tablePrefix: "",
-      applied: [{ version: 1, name: "baseline_0_1_3" }],
-      version: 1,
+      applied: PACKAGE_APPLIED,
+      version: NEWEST,
     });
     expect(second).toEqual({ ...first, applied: [] });
     // each run ended its connection
@@ -53,7 +58,7 @@ describe("migrateMySql: a run and the next", () => {
     expect(await tablesOf(url)).toEqual(tables);
     expect(tables).toContain("agboss_migrations");
     expect(tables).toContain("agboss_execution_leases");
-    expect(await historyRowsOf(url)).toEqual([BASELINE]);
+    expect(await historyRowsOf(url)).toEqual(PACKAGE_HISTORY);
   });
 
   it("the history is the package's: version, name, checksum, both times on the database's clock", async () => {
@@ -64,17 +69,16 @@ describe("migrateMySql: a run and the next", () => {
       const [rows] = await connection.query(
         "SELECT version, name, checksum, status, started_at <= applied_at AS ordered, ABS(applied_at - UNIX_TIMESTAMP(SYSDATE(3)) * 1000) < 60000 AS recent FROM agboss_migrations",
       );
-      const [baseline] = migrationsIn();
-      expect(rows).toEqual([
-        {
-          version: 1,
-          name: baseline?.name,
-          checksum: baseline?.checksum,
+      expect(rows).toEqual(
+        migrationsIn().map((file) => ({
+          version: file.version,
+          name: file.name,
+          checksum: file.checksum,
           status: "applied",
           ordered: 1,
           recent: 1,
-        },
-      ]);
+        })),
+      );
     } finally {
       await connection.end();
     }
@@ -113,8 +117,8 @@ describe("migrateMySql: a run and the next", () => {
     const report = await migrateWith({ url }, migrationsIn(migrationsFolder(LATER)));
 
     expect(report.applied).toEqual([
-      { version: 2, name: "second_release" },
-      { version: 3, name: "third_release" },
+      { version: laterVersion(), name: "second_release" },
+      { version: laterVersion(2), name: "third_release" },
     ]);
   });
 });
@@ -125,7 +129,7 @@ describe("migrateMySql: what it refuses", () => {
     await migrateMySql({ url });
     const changed = migrationsFolder({
       "0001_baseline_0_1_3.sql": "CREATE TABLE agboss_edited (id INT);\n",
-      "0002_after_it.sql": "CREATE TABLE agboss_after_it (id INT);\n",
+      [laterFile("after_it")]: "CREATE TABLE agboss_after_it (id INT);\n",
     });
 
     const error = await rejectionOf(migrateWith({ url }, migrationsIn(changed)));
@@ -133,18 +137,16 @@ describe("migrateMySql: what it refuses", () => {
     expect(error).toBeInstanceOf(MySqlMigrationChangedError);
     expect(error).toMatchObject({ code: "mysql.migration-changed", version: 1 });
     expect(await tablesOf(url)).not.toContain("agboss_after_it");
-    expect(await historyRowsOf(url)).toEqual([BASELINE]);
+    expect(await historyRowsOf(url)).toEqual(PACKAGE_HISTORY);
   });
 
   it("an applied migration renamed in the package fails the run", async () => {
     const url = await freshDatabase();
     await migrateWith(
       { url },
-      migrationsIn(
-        migrationsFolder({ "0002_second_release.sql": LATER["0002_second_release.sql"] }),
-      ),
+      migrationsIn(migrationsFolder({ [laterFile("second_release")]: SECOND_RELEASE })),
     );
-    const renamed = migrationsFolder({ "0002_second.sql": LATER["0002_second_release.sql"] });
+    const renamed = migrationsFolder({ [laterFile("second")]: SECOND_RELEASE });
 
     await expect(migrateWith({ url }, migrationsIn(renamed))).rejects.toBeInstanceOf(
       MySqlMigrationChangedError,
@@ -171,7 +173,11 @@ describe("migrateMySql: what it refuses", () => {
     const error = await rejectionOf(migrateMySql({ url }));
 
     expect(error).toBeInstanceOf(MySqlSchemaTooNewError);
-    expect(error).toMatchObject({ code: "mysql.schema-too-new", applied: 3, expected: 1 });
+    expect(error).toMatchObject({
+      code: "mysql.schema-too-new",
+      applied: laterVersion(2),
+      expected: NEWEST,
+    });
   });
 
   it("a URL that names no database: MySqlSettingsError, saying so", async () => {
@@ -215,15 +221,15 @@ describe("migrateMySql: the lock and the signal", () => {
       await holder.query("SELECT GET_LOCK(?, 0)", [lockNameOf(databaseOf(url), "a_")]);
       // the lock of a_ is held: b_ is not waiting for it
       const report = await migrateMySql({ url, tablePrefix: "b_" });
-      expect(report.applied).toHaveLength(1);
+      expect(report.applied).toHaveLength(NEWEST);
       expect(report.tablePrefix).toBe("b_");
     } finally {
       await holder.end();
     }
     await migrateMySql({ url, tablePrefix: "a_" });
 
-    expect(await historyRowsOf(url, "a_")).toEqual([BASELINE]);
-    expect(await historyRowsOf(url, "b_")).toEqual([BASELINE]);
+    expect(await historyRowsOf(url, "a_")).toEqual(PACKAGE_HISTORY);
+    expect(await historyRowsOf(url, "b_")).toEqual(PACKAGE_HISTORY);
     const tables = await tablesOf(url);
     expect(tables).toContain("a_agboss_execution_leases");
     expect(tables).toContain("b_agboss_execution_leases");
@@ -242,7 +248,7 @@ describe("migrateMySql: the lock and the signal", () => {
       await observer.query("DO SLEEP(1.5)");
       await untilWaiting(observer, lock, 1);
       await holder.query("SELECT RELEASE_LOCK(?)", [lock]);
-      expect((await run).applied).toHaveLength(1);
+      expect((await run).applied).toHaveLength(NEWEST);
     } finally {
       await holder.end();
       await observer.end();
@@ -318,17 +324,19 @@ describe("finishMigration: the flip's trailing guard", () => {
       expect(refused).toMatchObject({ version: 1, migration: "baseline_0_1_3" });
       // applying again, but recorded with another checksum: no flip either
       await session.write(
-        "UPDATE agboss_migrations SET status = 'applying', checksum = REPEAT('0', 64)",
+        "UPDATE agboss_migrations SET status = 'applying', checksum = REPEAT('0', 64) WHERE version = 1",
       );
       await expect(finishMigration(session, baseline)).rejects.toBeInstanceOf(
         MySqlMigrationChangedError,
       );
-      await session.write("UPDATE agboss_migrations SET checksum = ?", [baseline.checksum]);
+      await session.write("UPDATE agboss_migrations SET checksum = ? WHERE version = 1", [
+        baseline.checksum,
+      ]);
       await expect(finishMigration(session, baseline)).resolves.toBeUndefined();
     } finally {
       await session.end();
     }
-    expect(await historyRowsOf(url)).toEqual([BASELINE]);
+    expect(await historyRowsOf(url)).toEqual(PACKAGE_HISTORY);
   });
 });
 
