@@ -79,7 +79,9 @@ a takeover and `app.cancel` wait on that row. So every session runs under `wait_
 transaction back, freeing its locks. A fenced work that idles longer between two statements of its
 transaction is ended too: its COMMIT's answer is lost (`StoreError.OutcomeUnknown`) and the tree is handed
 over, never taken as done. An idle connection of the pool is ended by the same bound and opened again when
-next needed.
+next needed; a pod that wakes from a freeze past the bound still holds such connections, and a session
+whose first statement meets the server's inactivity notice (`ER_CLIENT_INTERACTION_TIMEOUT`, sent before
+the statement, which never ran) runs again on another connection — never a session that ran a statement.
 
 ## 3. Migrations
 
@@ -170,8 +172,10 @@ retention your data protection promise states.
 
 A COMMIT, or an autocommit write, whose answer is lost — the connection reset or ended after the server
 received it — is `StoreError.OutcomeUnknown`, never a failure: under a lease the holder hands the tree
-over, and the next holder replays the stored outcome (one charge). Only a server error of the statement
-itself (not `ER_ERROR_DURING_COMMIT`, not a "server gone") proves a write had no effect. A command past its
+over, and the next holder replays the stored outcome (one charge). Only a server's refusal of the statement
+itself proves a write had no effect — a non-fatal error whose SQLSTATE class is 21, 22, 23 (a duplicate
+key), 25, 40 (a deadlock), 42 or 44, or a CHECK constraint (3819); anything else, a generic `HY000`
+(`ER_ERROR_DURING_COMMIT`, a proxy's "backend lost") or a network `08S01` included, is unknown. A command past its
 timeout is `StoreError.CallTimeout`. A connection after either is destroyed, never given back to the pool.
 
 ## Tests

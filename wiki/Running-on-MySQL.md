@@ -70,17 +70,23 @@ database; a mixed layout fails assembly with `[application.store-backend-mismatc
   transaction; the stores set the session's `wait_timeout` to `idleInTransactionTimeout` (10 s by
   default), so the server ends a session that sent nothing for that long and rolls its transaction back. A
   pod stopped (`SIGSTOP`) inside a fencing transaction frees the lease row within that bound; a takeover or
-  a cancel that waits on the row is bounded by `commandTimeout` (`innodb_lock_wait_timeout`).
+  a cancel that waits on the row is bounded by `commandTimeout` (`innodb_lock_wait_timeout`). The pod
+  wakes with pooled connections the server ended: a session whose first statement meets the server's
+  inactivity notice (4031, sent before that statement, which never ran) runs again on another
+  connection; one that ran a statement never does.
 - **Business rows in the same database.** A fenced effect's business rows are written through
   `requireMySqlTransaction()` (or `MySqlConnection.requireTransaction()`), the effect's own transaction; a
   row written elsewhere is outside it.
 
 ## When a COMMIT's outcome is unknown
 
-A COMMIT, or an autocommit write, is a definite failure only when the server answered an error of the
-statement itself (a non-fatal error with a server `errno` and SQLSTATE, not `ER_ERROR_DURING_COMMIT` 1180,
-`ER_ERROR_DURING_ROLLBACK` 1181, or the client's "server gone" 2006 / 2013). Everything else — the
-connection reset or ended, a fatal protocol error, a socket error — is `StoreError.OutcomeUnknown`: under a
+A COMMIT, or an autocommit write, is classified by whitelist. It is a definite failure only when the
+server refused the statement itself: a non-fatal error with a server `errno` whose SQLSTATE class is 21
+(cardinality), 22 (data), 23 (integrity, a duplicate key), 25 (transaction state), 40 (rolled back, a
+deadlock), 42 (syntax or access) or 44 (check option), or a CHECK constraint (3819). Everything else — the
+connection reset or ended, a fatal protocol error, a socket error, a generic `HY000`
+(`ER_ERROR_DURING_COMMIT` 1180, the client's "server gone" 2006 / 2013, a proxy's own error after it
+forwarded the COMMIT) or a network `08S01` — is `StoreError.OutcomeUnknown`: under a
 lease the holder hands the tree over, and the next holder replays the stored outcome. A lock wait past
 `innodb_lock_wait_timeout` (1205), a read past `max_execution_time` (3024) or the client's own timeout is
 `StoreError.CallTimeout`. A connection after either is destroyed, never given back to the pool.
