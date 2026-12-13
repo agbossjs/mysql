@@ -56,14 +56,18 @@ describe("the fence of a pause follows the root lease's token", () => {
     expect((await fenceOf("fence-2"))?.fenced_through_token).toBeNull();
   });
 
-  it("a reclaim of a tree that has no fence row writes none", async () => {
+  it("a reclaim of a tree that has no fence row seeds one with no mark: nothing is fenced", async () => {
     const { leases } = marksOn(database);
     const held = await leases.acquire("acme", "fence-none", seconds(60));
     if (held === undefined) throw new Error("no lease");
 
     await leases.reclaim(held, seconds(60));
 
-    expect(await fenceOf("fence-none")).toBeUndefined();
+    // the row a pause seeding it a moment later would wait on (agbossjs/mysql#3): seeded, never marked
+    expect(await fenceOf("fence-none")).toMatchObject({
+      fenced_through_token: null,
+      is_externally_paused: 0,
+    });
   });
 
   it("a pause racing a reclaim, in either order, leaves the reclaimed token fenced", async () => {
@@ -228,7 +232,7 @@ describe("the statements of the fence row's locked read", () => {
     expect(sent[2]).toMatch(/FOR SHARE$/u);
   });
 
-  it("the inheritance of a tree with no fence row writes nothing", async () => {
+  it("the inheritance of a tree with no fence row seeds it locked, then raises nothing (no mark)", async () => {
     const { connection } = marksOn(database);
     const sent: string[] = [];
 
@@ -236,8 +240,19 @@ describe("the statements of the fence row's locked read", () => {
       inheritFence(recording(client, sent), tree("stmts-inherit-none"), 4),
     );
 
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatch(/^SELECT 1 AS one FROM agboss_tree_fences .* FOR UPDATE$/u);
+    expect(sent.map((sql) => sql.split(" ").slice(0, 3).join(" "))).toEqual([
+      "SELECT 1 AS",
+      "INSERT INTO agboss_tree_fences",
+      "SELECT 1 AS",
+      "UPDATE agboss_tree_fences SET",
+    ]);
+    expect(sent[1]).toContain("ON DUPLICATE KEY UPDATE");
+    expect(sent[2]).toMatch(/FOR UPDATE$/u);
+    expect(sent[3]).toContain("external_pause_mode = 'immediate') OR hold_reason IS NOT NULL");
+    expect(await fenceOf("stmts-inherit-none")).toEqual({
+      fenced_through_token: null,
+      is_externally_paused: 0,
+    });
   });
 
   it("the inheritance of a tree with a fence row raises the fence only under an immediate pause or a hold", async () => {

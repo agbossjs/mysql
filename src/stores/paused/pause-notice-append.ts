@@ -1,6 +1,7 @@
-import type { PauseNoticeKind, PlannedNotice } from "@agboss/core/stores";
+import { ActorShape, type PauseNoticeKind, type PlannedNotice } from "@agboss/core/stores";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
+import { guardingOf } from "../actors/mysql-actors.js";
 import { jsonOf, valueOfJson, Whole } from "../rows.js";
 
 /**
@@ -9,28 +10,65 @@ import { jsonOf, valueOfJson, Whole } from "../rows.js";
  * existing mailbox is read `FOR UPDATE` before it is rewritten — an acknowledgement never lands between the read
  * and the write. The head rule: an append to a mailbox with nothing undelivered makes the new notice the head and
  * the mailbox due now; behind an undelivered head neither changes. With `onceKind`, nothing is written when any
- * mailbox of the pause already has a notice of that kind.
+ * mailbox of the pause already has a notice of that kind. Every group's notices and its recipient (an actor id too) go
+ * through the actor write guard (agbossjs/agboss#1471): an anonymised actor never comes back under its id, and the
+ * mailbox's `actor_ids` gains the ids the appended notices name.
  */
 
-/** The planned notices of one recipient, numbered from 1, the first one's time the mailbox's head. */
+/** The planned notices of one recipient, numbered from 1, the first one's time the mailbox's head, the ids they name. */
 interface Group {
   readonly recipient: string;
   readonly at: number;
   readonly notices: readonly Record<string, unknown>[];
+  readonly ids: readonly string[];
 }
 
-/** The notices of each recipient, in the order planned, numbered from 1. */
-function groupsOf(planned: readonly PlannedNotice[]): readonly Group[] {
-  const byRecipient = new Map<string, { at: number; ones: PlannedNotice[] }>();
+/** The planned notices by recipient, in the order planned, the first one's time the group's. */
+function plannedByRecipient(
+  planned: readonly PlannedNotice[],
+): ReadonlyMap<string, { readonly at: number; readonly notices: unknown[] }> {
+  const byRecipient = new Map<string, { at: number; notices: unknown[] }>();
   for (const one of planned) {
-    const group = byRecipient.get(one.recipient) ?? { at: one.at.getTime(), ones: [] };
-    group.ones.push(one);
+    const group = byRecipient.get(one.recipient) ?? { at: one.at.getTime(), notices: [] };
+    group.notices.push(one.notice);
     byRecipient.set(one.recipient, group);
   }
-  return [...byRecipient].map(([recipient, { at, ones }]) => ({
+  return byRecipient;
+}
+
+/**
+ * The notices of each recipient, guarded, numbered from 1: the recipients and the notices mapped by the actor write
+ * guard, and two recipients the guard maps to one (an id and its pseudonym) merged in the order planned.
+ */
+async function groupsOf(
+  database: Queryable,
+  tenantId: string,
+  planned: readonly PlannedNotice[],
+): Promise<readonly Group[]> {
+  const byRecipient = plannedByRecipient(planned);
+  const guarding = await guardingOf(
+    database,
+    tenantId,
+    [...byRecipient].flatMap(([recipient, { notices }]) => [
+      [ActorShape.Notices, notices] as const,
+      [ActorShape.Transition, recipient] as const,
+    ]),
+  );
+  const merged = new Map<string, { at: number; notices: unknown[]; ids: Set<string> }>();
+  for (const [raw, { at, notices }] of byRecipient) {
+    const recipient = guarding(ActorShape.Transition, raw);
+    const guarded = guarding(ActorShape.Notices, notices);
+    const key = z.string().parse(recipient.value);
+    const group = merged.get(key) ?? { at, notices: [], ids: new Set<string>() };
+    group.notices.push(...z.array(z.unknown()).parse(guarded.value));
+    for (const id of [...guarded.ids, ...recipient.ids]) group.ids.add(id);
+    merged.set(key, group);
+  }
+  return [...merged].map(([recipient, { at, notices, ids }]) => ({
     recipient,
     at,
-    notices: ones.map((one, index) => ({ ...one.notice, seq: index + 1 })),
+    notices: notices.map((notice, index) => ({ ...(notice as object), seq: index + 1 })),
+    ids: [...ids],
   }));
 }
 
@@ -40,13 +78,17 @@ const HAS_KIND = `SELECT 1 AS found FROM agboss_pause_notices
   LIMIT 1`;
 
 /** The mailbox's row, locked until the transaction ends. */
-const LOCKED_MAILBOX = `SELECT notices, delivered FROM agboss_pause_notices
+const LOCKED_MAILBOX = `SELECT notices, delivered, actor_ids FROM agboss_pause_notices
   WHERE tenant_id = ? AND pause_id = ? AND recipient = ? FOR UPDATE`;
 
-const Existing = z.object({ notices: z.string(), delivered: Whole });
+const Existing = z.object({
+  notices: z.string(),
+  delivered: Whole,
+  actor_ids: z.array(z.string()),
+});
 
 const INSERT = `INSERT INTO agboss_pause_notices (tenant_id, pause_id, recipient, notices, delivered, attempts,
-  next_attempt_at, head_written_at, is_dead) VALUES (?, ?, ?, ?, 0, 0, ?, ?, 0)`;
+  next_attempt_at, head_written_at, is_dead, actor_ids) VALUES (?, ?, ?, ?, 0, 0, ?, ?, 0, ?)`;
 
 /**
  * A mailbox with nothing undelivered takes the appended notice as its head (its last acknowledgement left it
@@ -56,7 +98,7 @@ const INSERT = `INSERT INTO agboss_pause_notices (tenant_id, pause_id, recipient
  */
 const NEW_HEAD = ", next_attempt_at = ?, head_written_at = ?";
 
-const APPENDED = "UPDATE agboss_pause_notices SET notices = ?";
+const APPENDED = "UPDATE agboss_pause_notices SET notices = ?, actor_ids = ?";
 const OF_KEY = "WHERE tenant_id = ? AND pause_id = ? AND recipient = ?";
 
 /** One group appended to its mailbox: created when absent; the new notices' `seq` continue the mailbox's count. */
@@ -70,7 +112,7 @@ async function appendGroup(
   const found = await firstRowOf(database, LOCKED_MAILBOX, key);
   if (found === undefined) {
     const notices = jsonOf(group.notices);
-    await changesOf(database, INSERT, [...key, notices, group.at, group.at]);
+    await changesOf(database, INSERT, [...key, notices, group.at, group.at, jsonOf(group.ids)]);
     return;
   }
   const existing = Existing.parse(found);
@@ -83,8 +125,10 @@ async function appendGroup(
   }));
   const text = jsonOf([...stored, ...appended]);
   const isIdle = existing.delivered === stored.length;
+  const ids = [...new Set([...existing.actor_ids, ...group.ids])];
   await changesOf(database, `${APPENDED}${isIdle ? NEW_HEAD : ""} ${OF_KEY}`, [
     text,
+    jsonOf(ids),
     ...(isIdle ? [group.at, group.at] : []),
     ...key,
   ]);
@@ -106,7 +150,7 @@ export async function appendNotices(
     const taken = await rowsOf(database, HAS_KIND, [tenantId, pauseId, onceKind]);
     if (taken.length > 0) return 0;
   }
-  const groups = groupsOf(planned);
+  const groups = await groupsOf(database, tenantId, planned);
   for (const group of groups) await appendGroup(database, tenantId, pauseId, group);
   return groups.length;
 }

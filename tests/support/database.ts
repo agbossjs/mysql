@@ -2,12 +2,14 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import mysql from "mysql2/promise";
 import { afterAll, beforeAll } from "vitest";
+import { statementsOf } from "../../src/migrations/files.js";
+import { migrateMySql } from "../../src/migrations/migrate.js";
 
 /**
  * The database of one test file: a database of its own (`t_<random>`) on `AGBOSS_MYSQL_TEST_URL`, the
- * baseline schema applied under the file's table prefix, dropped after the file. The schema is the
- * package's `migrations/0001_baseline_0_1_3.sql`, statement by statement, every `agboss_` name under
- * the prefix — what the migration run applies (agbossjs/mysql#3).
+ * baseline schema applied under the file's table prefix by the package's own migration run
+ * (`migrateMySql`, agbossjs/mysql#3) — so its history is there and `MySqlConnection.onInit` passes —
+ * dropped after the file.
  */
 
 const BASELINE = new URL("../../migrations/0001_baseline_0_1_3.sql", import.meta.url);
@@ -28,14 +30,7 @@ export function urlOnDatabase(url: string, database: string): string {
 
 /** The baseline's statements, every `agboss_` name under `prefix`. */
 export function baselineStatements(prefix = ""): readonly string[] {
-  return readFileSync(BASELINE, "utf8")
-    .split("\n")
-    .filter((line) => !line.trimStart().startsWith("--"))
-    .join("\n")
-    .split(/;\s*\n/u)
-    .map((statement) => statement.trim().replace(/;$/u, ""))
-    .filter((statement) => statement.length > 0)
-    .map((statement) => statement.replace(/\bagboss_/gu, `${prefix}agboss_`));
+  return statementsOf(readFileSync(BASELINE, "utf8"), prefix);
 }
 
 /** Runs `statements` one by one on a connection to `url`, closed after. */
@@ -50,9 +45,9 @@ export async function onDatabase(url: string, statements: readonly string[]): Pr
   }
 }
 
-/** Applies the baseline to the database at `url` under `prefix`. */
+/** Migrates the database at `url` under `prefix` (the package's migrations, its history recorded). */
 export async function applyBaseline(url: string, prefix = ""): Promise<void> {
-  await onDatabase(url, baselineStatements(prefix));
+  await migrateMySql({ url, tablePrefix: prefix });
 }
 
 /** What a test file's database gives: its URL and name (after `beforeAll`), its prefix. */
@@ -98,15 +93,19 @@ async function tablesOf(connection: mysql.Connection): Promise<readonly string[]
   return (rows as { name: string }[]).map((row) => row.name);
 }
 
+/** The migration history of every prefix (`<prefix>agboss_migrations`): never emptied by a reset. */
+const HISTORY = "agboss_migrations";
+
 /**
  * Every table of the database emptied — a contract case's `reset`: by `DELETE` with the foreign keys
  * off (the explorer resets before every schedule it replays, a `TRUNCATE` per table is DDL), the
- * ledger's pruning mark seeded again as the baseline seeds it.
+ * ledger's pruning mark seeded again as the baseline seeds it. The migration history is kept: a
+ * start after the reset still finds the schema migrated.
  */
 export async function truncateAll(url: string, prefix = ""): Promise<void> {
   const connection = await mysql.createConnection({ uri: url, multipleStatements: true });
   try {
-    const tables = await tablesOf(connection);
+    const tables = (await tablesOf(connection)).filter((table) => !table.endsWith(HISTORY));
     const deletes = tables.map((table) => `DELETE FROM \`${table}\`;`).join(" ");
     await connection.query(
       `SET FOREIGN_KEY_CHECKS = 0; ${deletes} SET FOREIGN_KEY_CHECKS = 1;

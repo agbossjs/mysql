@@ -32,7 +32,7 @@ async function insertRun(stored: object | string): Promise<void> {
   await rowsOn(database.url(), "DELETE FROM agboss_paused_executions");
   await rowsOn(
     database.url(),
-    `INSERT INTO agboss_paused_executions VALUES ('acme', 'thread-1', 'run-1', ?, '1.0.0', 'hash', 1)`,
+    `INSERT INTO agboss_paused_executions VALUES ('acme', 'thread-1', 'run-1', ?, '1.0.0', 'hash', 1, '[]')`,
     [typeof stored === "string" ? stored : JSON.stringify(stored)],
   );
 }

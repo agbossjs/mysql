@@ -21,6 +21,8 @@ import {
   windowTotal,
 } from "./rate-limits/rate-limit-statements.js";
 import { Whole } from "./rows.js";
+import type { DataMap } from "@agboss/core";
+import { RATE_LIMIT_DATA_MAP } from "./data-maps/service-maps.js";
 
 const PauseRow = z.object({ paused_until: Whole });
 
@@ -44,6 +46,9 @@ const PauseRow = z.object({ paused_until: Whole });
  */
 @Injectable({ deps: [MySqlConnection, Clock, ApplicationContext], effect: "writes-db" })
 export class MySqlRateLimitRepository extends RateLimitRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = RATE_LIMIT_DATA_MAP;
+
   constructor(
     private readonly connection: MySqlConnection,
     private readonly clock: Clock,

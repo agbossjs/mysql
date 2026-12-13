@@ -26,6 +26,9 @@ import {
   taskFieldsOf,
 } from "./a2a-tasks/a2a-task-statements.js";
 import { jsonOf } from "./rows.js";
+import type { DataMap } from "@agboss/core";
+import { A2A_TASK_DATA_MAP } from "./data-maps/service-maps.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
 
 /** `(?, ?, …)` for the terminal states: a finished task is never written over, and only it is swept. */
 const TERMINAL_LIST = `(${TERMINAL_STATES.map(() => "?").join(", ")})`;
@@ -59,6 +62,12 @@ const NOT_TERMINAL = `AND state NOT IN ${TERMINAL_LIST}`;
  */
 @Injectable({ deps: [MySqlConnection], effect: "writes-db" })
 export class MySqlA2ATaskRepository extends A2ATaskRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = A2A_TASK_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, A2A_TASK_DATA_MAP);
+
   static override readonly store: StoreDescriptor = { backend: "mysql" };
 
   constructor(private readonly connection: MySqlConnection) {

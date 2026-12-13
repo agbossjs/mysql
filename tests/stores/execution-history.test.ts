@@ -253,8 +253,8 @@ describe("MySqlExecutionHistoryRepository", () => {
     const record = JSON.stringify({ ...recordOf("bad"), status: "lost" });
     await raw(
       database.url(),
-      `INSERT INTO agboss_execution_history (tenant_id, execution_id, thread_id, started_at, workflow, route, status, record)
-       VALUES ('acme', 'bad', 'thread-bad', 0, 'w', 'r', 'lost', '${record}')`,
+      `INSERT INTO agboss_execution_history (tenant_id, execution_id, thread_id, started_at, workflow, route, status, record, actor_ids)
+       VALUES ('acme', 'bad', 'thread-bad', 0, 'w', 'r', 'lost', '${record}', '[]')`,
     );
 
     await expect(history.findByTenantIdAndExecutionId("acme", "bad")).rejects.toThrow(

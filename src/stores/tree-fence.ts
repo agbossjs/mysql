@@ -83,17 +83,15 @@ export async function rootTokenOf(client: Queryable, tree: Tree): Promise<number
 /**
  * A lease taken back at `token` (`reclaim`, a cluster sync) under an `Immediate` pause or a framework
  * hold inherits the fence, in the lease's own transaction and after its row was written: the fence
- * row is locked first — waiting for a pause or a hold being written, whose read of the lease token
- * may have been before this lease's commit — then written, so either that write saw this token, or
- * this one sees that mark. The fence only rises.
+ * row is seeded when there is none and locked (`seedFence`) — waiting for a pause or a hold being
+ * written, whose read of the lease token may have been before this lease's commit — then written, so
+ * either that write saw this token, or this one sees that mark. A row that is not there yet is seeded
+ * here too: at READ COMMITTED a locking read of a missing row locks nothing, and a pause seeding the
+ * row a moment later would read the token before this lease's commit and fence the old one — the
+ * seeded row makes that pause wait for this commit (agbossjs/mysql#3). The fence only rises.
  */
 export async function inheritFence(client: Queryable, tree: Tree, token: number): Promise<void> {
-  const found = await firstRowOf(
-    client,
-    `SELECT 1 AS one FROM agboss_tree_fences ${TREE_WHERE} ${WRITE_LOCK}`,
-    keyOf(tree),
-  );
-  if (found === undefined) return;
+  await seedFence(client, tree);
   await changesOf(
     client,
     `UPDATE agboss_tree_fences SET fenced_through_token = GREATEST(COALESCE(fenced_through_token, 0), ?)

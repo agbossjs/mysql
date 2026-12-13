@@ -3,6 +3,7 @@ import { assertPauseInstants } from "@agboss/core/stores";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
 import type { MySqlPool } from "../../connection/pool.js";
+import { guardedPause } from "../actors/pause-actors.js";
 import { checkTreeNotErased } from "../cancel-fence.js";
 import { pauseRecordOf } from "../framework-json.js";
 import { jsonOf, valueOfJson } from "../rows.js";
@@ -61,18 +62,22 @@ const BY_STEP_KEY = `SELECT record FROM agboss_pauses
 
 const INSERT = `INSERT INTO agboss_pauses (${INSERT_COLUMNS}) VALUES (${INSERT_PLACEHOLDERS})`;
 
-/** The values of `INSERT` for `pause`. */
-export const insertValuesOf = (pause: PauseRecord): readonly unknown[] => [
+/** The values of `INSERT` for `pause` (as the write guard left it) and the actor ids it names. */
+export const insertValuesOf = (pause: PauseRecord, ids: readonly string[]): readonly unknown[] => [
   pause.tenantId,
   pause.pauseId,
   pause.stepKey,
   pause.rootExecutionId,
-  ...columnValuesOf(pause, recordTextOf(pause)),
+  ...columnValuesOf(pause, recordTextOf(pause), ids),
 ];
 
-/** The pause inserted: its row as `pause` says; a violation of any unique key is the caller's to read. */
+/**
+ * The pause inserted: its row as `pause` says, its actors through the write guard (agbossjs/agboss#1471); a violation of
+ * any unique key is the caller's to read.
+ */
 export async function insertPause(database: Queryable, pause: PauseRecord): Promise<void> {
-  await changesOf(database, INSERT, insertValuesOf(pause));
+  const guarded = await guardedPause(database, pause);
+  await changesOf(database, INSERT, insertValuesOf(guarded.pause, guarded.ids));
 }
 
 export class PauseRows {
@@ -133,7 +138,8 @@ export class PauseRows {
   /**
    * A `Resolved` pause becomes `Taken`: its step took the decision. One transaction — the row locked, the status of
    * the record text patched (every other field as it was written) and written with the status column — so a close
-   * of the pause waits and is read.
+   * of the pause waits and is read. No actor changes (the record was read under the lock an anonymisation's batch
+   * takes too, and `actor_ids` stays as it is): the write guard has nothing to map.
    */
   async markTaken(tenantId: string, pauseId: string): Promise<void> {
     await this.pool.inTransaction(async (database) => {

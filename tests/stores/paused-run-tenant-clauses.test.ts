@@ -21,7 +21,7 @@ async function stored(...runs: readonly (readonly [string, string])[]): Promise<
   for (const [tenantId, threadId] of runs)
     await rowsOn(
       database.url(),
-      "INSERT INTO agboss_paused_executions VALUES (?, ?, 'run-1', ?, '1.0.0', 'hash', 1)",
+      "INSERT INTO agboss_paused_executions VALUES (?, ?, 'run-1', ?, '1.0.0', 'hash', 1, '[]')",
       [tenantId, threadId, JSON.stringify({ ...pausedRun, tenantId, threadId, runId: "run-1" })],
     );
 }

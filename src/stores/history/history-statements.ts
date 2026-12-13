@@ -26,8 +26,8 @@ export const SKIP_LOCKED = "SKIP LOCKED";
  */
 export const SEED = `INSERT INTO agboss_execution_history
     (tenant_id, execution_id, thread_id, started_at, ended_at, workflow, route, status,
-     feedback_count, anomaly_count, payload_compacted, record)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS incoming
+     feedback_count, anomaly_count, payload_compacted, record, actor_ids)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS incoming
   ON DUPLICATE KEY UPDATE tenant_id = incoming.tenant_id`;
 
 /** The row of an execution, locked: what every read-modify-write starts from. */
@@ -39,7 +39,8 @@ export const LOCKED_RECORD = `SELECT record FROM agboss_execution_history
  * `started_at` (the keyset position of a row never moves) nor the counts of feedback and anomalies.
  */
 export const WRITE_SAVED = `UPDATE agboss_execution_history SET
-    thread_id = ?, ended_at = ?, workflow = ?, route = ?, status = ?, payload_compacted = ?, record = ?
+    thread_id = ?, ended_at = ?, workflow = ?, route = ?, status = ?, payload_compacted = ?, record = ?,
+    actor_ids = ?
   WHERE tenant_id = ? AND execution_id = ?`;
 
 /** A feedback entry written: the record and the count that mirrors its list. */
@@ -63,8 +64,8 @@ export const compactableOf = (statuses: number): string => `SELECT tenant_id, ex
   ORDER BY ended_at, tenant_id, execution_id LIMIT ?
   ${WRITE_LOCK} ${SKIP_LOCKED}`;
 
-/** One compacted row written back. */
-export const WRITE_COMPACTED = `UPDATE agboss_execution_history SET record = ?, payload_compacted = 1
+/** One compacted row written back, with the actor ids the compacted record names. */
+export const WRITE_COMPACTED = `UPDATE agboss_execution_history SET record = ?, actor_ids = ?, payload_compacted = 1
   WHERE tenant_id = ? AND execution_id = ?`;
 
 /** The header row of an execution still running, removed. */
@@ -78,9 +79,12 @@ export const DELETE_EXPIRED =
 /**
  * The seed's parameters, in the order of `SEED`: the record as it is, its start in milliseconds (a
  * start that is no instant is a `RangeError` here, before any statement), the route signature of its
- * path, and the lengths of the lists the counts mirror.
+ * path, the lengths of the lists the counts mirror, and the actor ids the record names (as the write guard left it).
  */
-export const seedParametersOf = (record: ExecutionHistoryRecord): Parameters => [
+export const seedParametersOf = (
+  record: ExecutionHistoryRecord,
+  ids: readonly string[],
+): Parameters => [
   record.tenantId,
   record.executionId,
   record.threadId,
@@ -93,4 +97,5 @@ export const seedParametersOf = (record: ExecutionHistoryRecord): Parameters => 
   record.anomalies.length,
   record.payloadCompacted === true ? 1 : 0,
   jsonOf(record),
+  jsonOf(ids),
 ];

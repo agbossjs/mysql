@@ -3,9 +3,16 @@ import type {
   ExecutionFeedbackEntry,
   ExecutionHistoryRecord,
 } from "@agboss/core";
-import { compactedRecordOf, endedStatuses, routeSignatureOf } from "@agboss/core/stores";
+import {
+  actorIdsOf,
+  ActorShape,
+  compactedRecordOf,
+  endedStatuses,
+  routeSignatureOf,
+} from "@agboss/core/stores";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
+import { guardedValue } from "../actors/mysql-actors.js";
 import { checkTreeNotErased } from "../cancel-fence.js";
 import { jsonOf, valueOfJson } from "../rows.js";
 import { historyRecordOf } from "./history-rows.js";
@@ -24,7 +31,9 @@ import {
  * The read-modify-write operations of the history store, each in the transaction the caller opened
  * (`READ COMMITTED`): the row is locked (`FOR UPDATE`), its record read as the last committed writer
  * left it, the new record computed here and written back. The row's JSON text is kept whole: what
- * is not named here is carried over as it was.
+ * is not named here is carried over as it was. A save maps the incoming record through the actor write guard
+ * (agbossjs/agboss#1471) and writes `actor_ids` with it; a feedback entry, an anomaly mark and a compaction change no
+ * actor of the record they read under the row's lock — the lock an anonymisation's batch takes too.
  */
 
 /** What a stored record keeps that a finishing save must not overwrite. */
@@ -63,9 +72,14 @@ async function lockedRecordOf(
  * row's `startedAt`, `feedback` and `anomalies` stay (Decision 99), so the keyset position of a row
  * never moves and feedback appended while the execution ran survives the save that ends it.
  */
-export async function saveRecord(client: Queryable, record: ExecutionHistoryRecord): Promise<void> {
-  const parameters = seedParametersOf(record);
-  await checkTreeNotErased(client, record, "saveExecutionHistory");
+export async function saveRecord(
+  client: Queryable,
+  incoming: ExecutionHistoryRecord,
+): Promise<void> {
+  await checkTreeNotErased(client, incoming, "saveExecutionHistory");
+  const guarded = await guardedValue(client, incoming.tenantId, ActorShape.History, incoming);
+  const record = guarded.value;
+  const parameters = seedParametersOf(record, guarded.ids);
   await changesOf(client, SEED, parameters);
   const stored = await lockedRecordOf(client, record.tenantId, record.executionId);
   const kept = Kept.parse(stored ?? {});
@@ -83,6 +97,7 @@ export async function saveRecord(client: Queryable, record: ExecutionHistoryReco
     record.status,
     record.payloadCompacted === true ? 1 : 0,
     jsonOf(merged),
+    jsonOf(guarded.ids),
     record.tenantId,
     record.executionId,
   ]);
@@ -138,8 +153,10 @@ export async function compactBatch(client: Queryable, cutoff: Date, size: number
   ]);
   for (const row of rows) {
     const record = historyRecordOf(row);
+    const compacted = compactedRecordOf(record);
     await changesOf(client, WRITE_COMPACTED, [
-      jsonOf(compactedRecordOf(record)),
+      jsonOf(compacted),
+      jsonOf(actorIdsOf(ActorShape.History, compacted)),
       record.tenantId,
       record.executionId,
     ]);

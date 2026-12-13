@@ -6,6 +6,7 @@
 .prettierignore
 .prettierrc
 .root-allowlist
+bin
 changes
 CLAUDE.md
 eslint.config.js

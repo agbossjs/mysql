@@ -22,6 +22,11 @@ import {
   markAnomalyOn,
   saveRecord,
 } from "./history/history-writes.js";
+import type { DataMap } from "@agboss/core";
+import { EXECUTION_HISTORY_DATA_MAP } from "./data-maps/record-maps.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
+import { anonymising, bindingKeyring } from "./actors/actor-members.js";
+import { HISTORY_ACTORS } from "./actors/actor-tables.js";
 
 const SELECT = "SELECT record FROM agboss_execution_history";
 
@@ -46,6 +51,18 @@ const COMPACTION_BATCH = 200;
  */
 @Injectable({ deps: [MySqlConnection], effect: "writes-db" })
 export class MySqlExecutionHistoryRepository extends ExecutionHistoryRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = EXECUTION_HISTORY_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, EXECUTION_HISTORY_DATA_MAP);
+
+  /** The key the write guard works under (agbossjs/agboss#1471). */
+  readonly bindActorKeyring = bindingKeyring(() => this.connection);
+
+  /** Replaces the actor in the kept pauses of the records, found by the `actor_ids` index. */
+  readonly anonymiseActor = anonymising(() => this.connection, [HISTORY_ACTORS]);
+
   constructor(private readonly connection: MySqlConnection) {
     super();
   }
@@ -56,7 +73,7 @@ export class MySqlExecutionHistoryRepository extends ExecutionHistoryRepository 
 
   async save(record: ExecutionHistoryRecord): Promise<void> {
     // a start that is no instant is a RangeError before any statement
-    seedParametersOf(record);
+    seedParametersOf(record, []);
     await this.connection.pool.inTransaction((client) => saveRecord(client, record));
   }
 

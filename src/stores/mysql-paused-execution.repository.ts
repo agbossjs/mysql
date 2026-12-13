@@ -15,6 +15,11 @@ import { PauseChanges } from "./paused/pause-changes.js";
 import { reassigned } from "./paused/pause-reassign.js";
 import { PauseTimerChanges } from "./paused/pause-timer-changes.js";
 import { MySqlPausePollRepository } from "./mysql-pause-polls.repository.js";
+import type { DataMap } from "@agboss/core";
+import { PAUSED_EXECUTION_DATA_MAP } from "./data-maps/pause-maps.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
+import { anonymising, bindingKeyring, openingPauses } from "./actors/actor-members.js";
+import { PAUSES_ACTORS, NOTICES_ACTORS, PAUSED_RUNS_ACTORS } from "./actors/actor-tables.js";
 
 /**
  * `PausedExecutionRepository` on MySQL, contract v2 (#265, #267 S35, #482, agbossjs/agboss#936):
@@ -30,6 +35,24 @@ import { MySqlPausePollRepository } from "./mysql-pause-polls.repository.js";
  */
 @Injectable({ deps: [MySqlConnection, Clock], effect: "writes-db" })
 export class MySqlPausedExecutionRepository extends MySqlPausePollRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = PAUSED_EXECUTION_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, PAUSED_EXECUTION_DATA_MAP);
+
+  /** The key the write guard works under (agbossjs/agboss#1471). */
+  readonly bindActorKeyring = bindingKeyring(() => this.connection);
+
+  /** Replaces the actor in the pauses, their mailboxes and the paused runs, found by the `actor_ids` index. */
+  readonly anonymiseActor = anonymising(
+    () => this.connection,
+    [PAUSES_ACTORS, NOTICES_ACTORS, PAUSED_RUNS_ACTORS],
+  );
+
+  /** The pending pauses assigned to an actor, and whether it is their one assignee. */
+  readonly openPausesOf = openingPauses(() => this.connection);
+
   markSentByTenantIdAndPauseId(
     tenantId: string,
     pauseId: string,

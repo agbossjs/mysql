@@ -7,10 +7,17 @@
  * `tablePrefix`, `poolSize`, `schemaSetup` and `timeouts`); its stores are the package's.
  */
 export { MySqlConnection } from "./connection/mysql-connection.js";
-export type { MySqlTransaction } from "./connection/ambient.js";
+export { requireMySqlTransaction, type MySqlTransaction } from "./connection/ambient.js";
+export { MySqlActors } from "./stores/actors/mysql-actors.js";
 export type { Answer as MySqlAnswer, Session as MySqlSession } from "./connection/session.js";
 export type { MySqlPool } from "./connection/pool.js";
 export { MySqlDriver, type MySqlDriverOptions } from "./driver.js";
+export {
+  migrateMySql,
+  type MigrateMySqlOptions,
+  type MySqlAppliedMigration,
+  type MySqlMigrationReport,
+} from "./migrations/migrate.js";
 export {
   DEFAULT_COMMAND_TIMEOUT,
   DEFAULT_POOL_SIZE,
@@ -27,7 +34,17 @@ export {
   MySqlParameterError,
   MySqlSettingsError,
   MySqlUnsupportedVersionError,
+  MySqlLiveLeasesError,
+  MySqlMigrationChangedError,
+  MySqlMigrationIncompleteError,
+  MySqlSchemaIncompatibleError,
+  MySqlSchemaMissingError,
+  MySqlSchemaTooNewError,
   SUPPORTED_MYSQL,
+  type MySqlLiveLeasesErrorOptions,
+  type MySqlMigrationOptions,
+  type MySqlSchemaIncompatibleErrorOptions,
+  type MySqlSchemaVersions,
   type MySqlLedgerMarkMissingErrorOptions,
   type MySqlSettingsErrorOptions,
   type MySqlUnsupportedVersionErrorOptions,

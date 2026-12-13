@@ -24,6 +24,9 @@ import {
   MARK_CLAIMED,
 } from "./child-queue/child-queue-sql.js";
 import { saveChild } from "./child-queue/child-queue-save.js";
+import type { DataMap } from "@agboss/core";
+import { CHILD_EXECUTION_QUEUE_DATA_MAP } from "./data-maps/service-maps.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
 
 const Chosen = z.object({ tenant_id: z.string(), execution_id: z.string() });
 
@@ -38,6 +41,12 @@ const Chosen = z.object({ tenant_id: z.string(), execution_id: z.string() });
  */
 @Injectable({ deps: [MySqlConnection, Clock, ApplicationContext], effect: "writes-db" })
 export class MySqlChildExecutionQueueRepository extends ChildExecutionQueueRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = CHILD_EXECUTION_QUEUE_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, CHILD_EXECUTION_QUEUE_DATA_MAP);
+
   constructor(
     private readonly connection: MySqlConnection,
     private readonly clock: Clock,

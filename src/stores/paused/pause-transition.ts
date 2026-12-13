@@ -2,6 +2,7 @@ import type { PauseRecord } from "@agboss/core";
 import { assertPauseInstants, type PauseTransition } from "@agboss/core/stores";
 import { changesOf, firstRowOf, type Queryable } from "../../connection/query.js";
 import type { MySqlPool } from "../../connection/pool.js";
+import { guardedPause } from "../actors/pause-actors.js";
 import { columnValuesOf, recordTextOf, SET_COLUMNS } from "./pause-columns.js";
 import { appendNotices } from "./pause-notice-append.js";
 import { insertPause, LOCKED_PAUSE, recordOfRow, recordOfText } from "./pause-rows.js";
@@ -38,16 +39,20 @@ export type Plan = (
 /** The status compared (`?` after the key), every mirrored column set — the poll columns among them, so a change that closes the pause clears its poll. */
 const WRITE = `UPDATE agboss_pauses SET ${SET_COLUMNS} WHERE tenant_id = ? AND pause_id = ? AND status = ?`;
 
-/** The pause as the transition left it, times bound as epoch ms, the record as its own JSON text. */
+/**
+ * The pause as the transition left it, its actors through the write guard (agbossjs/agboss#1471), times bound as epoch
+ * ms, the record as its own JSON text.
+ */
 export async function writtenPause(
   database: Queryable,
   before: PauseRecord,
   after: PauseRecord,
 ): Promise<PauseRecord | undefined> {
   assertPauseInstants(after);
-  const text = recordTextOf(after);
+  const guarded = await guardedPause(database, after);
+  const text = recordTextOf(guarded.pause);
   const changed = await changesOf(database, WRITE, [
-    ...columnValuesOf(after, text),
+    ...columnValuesOf(guarded.pause, text, guarded.ids),
     before.tenantId,
     before.pauseId,
     before.status,

@@ -7,8 +7,7 @@ import { Flag, jsonOf, valueOfJson } from "../rows.js";
 /**
  * The rewrite table of the anonymised actors of a tenant (agbossjs/agboss#1471): the rewrite an actor
  * request records, the one a write is replaced with, and the refusal of a key ring that reads none.
- * The write guard that holds the tenant's actor lock around every write of an actor-bearing row is
- * agbossjs/mysql#3's.
+ * The write guard that reads it under the tenant's actor lock is `actors/mysql-actors.ts`.
  */
 
 const RewriteRow = z.object({

@@ -3,16 +3,20 @@ import {
   StorageRole,
   type DatabaseDriver,
   type DriverTimeouts,
+  type ResolvedSettings,
   type SchemaSetup,
+  type StorageMigration,
+  type StorageMigrationOptions,
 } from "@agboss/core/stores";
 import type { EnvRef, SecretRef } from "@agboss/core";
 import { MySqlConnection } from "./connection/mysql-connection.js";
-import { timeoutSettingsOf } from "./connection/driver-settings.js";
+import { settingsOfResolved, timeoutSettingsOf } from "./connection/driver-settings.js";
 import {
   checkedPoolSizeOf,
   checkedTablePrefixOf,
   checkedTimeoutOf,
 } from "./connection/settings.js";
+import { migrateMySql } from "./migrations/migrate.js";
 import { MYSQL_STORES } from "./store-bundles.js";
 import { MySqlChildExecutionQueueRepository } from "./stores/mysql-child-execution-queue.repository.js";
 import { MySqlExecutionLeaseRepository } from "./stores/mysql-execution-lease.repository.js";
@@ -34,6 +38,25 @@ export interface MySqlDriverOptions {
   readonly schemaSetup?: SchemaSetup;
   /** The time options, in `Milliseconds`: the command timeout (100 ms to 30 s, default 10 s). */
   readonly timeouts?: DriverTimeouts;
+}
+
+/**
+ * `agboss migrate db` on the driver's settings, as resolved (agbossjs/mysql#3): the database brought
+ * to this version under the driver's `tablePrefix`, refusing with `MySqlLiveLeasesError` while a
+ * lease is live unless the command says `--allow-live-leases`. The
+ * names of the migrations applied (or completed).
+ */
+export async function migrateWithDriver(
+  resolved: ResolvedSettings,
+  options: StorageMigrationOptions,
+): Promise<StorageMigration> {
+  const settings = settingsOfResolved(resolved);
+  const report = await migrateMySql({
+    url: settings.url,
+    ...(settings.tablePrefix === undefined ? {} : { tablePrefix: settings.tablePrefix }),
+    allowLiveLeases: options.allowLiveLeases,
+  });
+  return { applied: report.applied.map((migration) => migration.name) };
 }
 
 /** The backend the driver names: `mysql`, or `mysql:<prefix>` for a prefix written in the code. */
@@ -82,5 +105,6 @@ export function MySqlDriver(options: MySqlDriverOptions): DatabaseDriver {
       MySqlChildExecutionQueueRepository,
       MySqlRateLimitRepository,
     ],
+    migrate: migrateWithDriver,
   });
 }

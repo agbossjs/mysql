@@ -1,5 +1,6 @@
 import type { PoolConnection } from "mysql2/promise";
 import { MySqlParameterError } from "../errors.js";
+import type { MySqlActors } from "../stores/actors/mysql-actors.js";
 import { isCommit, isLostConnection, outcomeOf } from "./outcome.js";
 
 /**
@@ -72,6 +73,8 @@ function answerOf(result: unknown): Answer {
 export interface SessionOptions {
   readonly prefixed: (sql: string) => string;
   readonly commandTimeout: number;
+  /** The pool's actor machinery (agbossjs/agboss#1471): what the write guard of a write in this session reads. */
+  readonly actors?: MySqlActors;
 }
 
 export class Session {
@@ -84,6 +87,11 @@ export class Session {
     readonly connection: PoolConnection,
     private readonly options: SessionOptions,
   ) {}
+
+  /** The actor machinery of the pool that lent the session (the write guard finds it here). */
+  get actors(): MySqlActors | undefined {
+    return this.options.actors;
+  }
 
   /** Whether the connection must not go back to the pool (lost, stuck, or of unknown state). */
   get isBroken(): boolean {

@@ -41,6 +41,9 @@ import {
   putSpecialWrite,
   type DumpedWrite,
 } from "./checkpoints/checkpoint-writes.js";
+import type { DataMap } from "@agboss/core";
+import { CHECKPOINT_DATA_MAP } from "./data-maps/service-maps.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
 
 /** `checkpoint` (a copy) with `newVersions` laid over its channel versions: LangGraph's already are among them. */
 const withVersions = (checkpoint: Checkpoint, newVersions: ChannelVersions): Checkpoint => ({
@@ -61,6 +64,12 @@ const withVersions = (checkpoint: Checkpoint, newVersions: ChannelVersions): Che
  */
 @Injectable({ deps: [MySqlConnection], effect: "writes-db" })
 export class MySqlCheckpointSaver extends BaseCheckpointSaver {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = CHECKPOINT_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, CHECKPOINT_DATA_MAP);
+
   constructor(private readonly connection: MySqlConnection) {
     super();
   }

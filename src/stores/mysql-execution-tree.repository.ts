@@ -9,6 +9,9 @@ import { MySqlConnection } from "../connection/mysql-connection.js";
 import { changesOf, firstRowOf } from "../connection/query.js";
 import { checkTreeNotErased } from "./cancel-fence.js";
 import { jsonOf, valueOfJson } from "./rows.js";
+import type { DataMap } from "@agboss/core";
+import { EXECUTION_TREE_DATA_MAP } from "./data-maps/record-maps.js";
+import { erasingOn } from "./erasure/erase-by-map.js";
 
 /** A stored value as JSON gives it back: what `saveIfAbsentInTree` wrote. */
 const TreeValue: z.ZodType<ExecutionTreeValue> = z.lazy(() =>
@@ -46,6 +49,12 @@ const isDuplicateEntry = (error: unknown): boolean =>
  */
 @Injectable({ deps: [MySqlConnection], effect: "writes-db" })
 export class MySqlExecutionTreeRepository extends ExecutionTreeRepository {
+  /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
+  static readonly dataMap: DataMap = EXECUTION_TREE_DATA_MAP;
+
+  /** Executes the data map's erasure for the scope (agbossjs/agboss#1471, ADR-0037). */
+  readonly eraseData = erasingOn(() => this.connection.pool, EXECUTION_TREE_DATA_MAP);
+
   constructor(private readonly connection: MySqlConnection) {
     super();
   }

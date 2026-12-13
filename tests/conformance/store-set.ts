@@ -1,5 +1,6 @@
 import { RandomIdGenerator } from "@agboss/core";
 import {
+  dataMapContract,
   storeConformance,
   StoreCapability,
   type FencedEffectTarget,
@@ -25,7 +26,9 @@ import {
   MySqlOutboundCallRepository,
   MySqlPausedExecutionRepository,
   MySqlRateLimitRepository,
+  MYSQL_STORES,
 } from "../../src/index.js";
+import { mysqlErasureTarget, schemaOf } from "./erasure-world.js";
 import { onDatabase, testDatabase, truncateAll, type TestDatabase } from "../support/database.js";
 import { mysqlStore } from "../contracts/mysql-store.js";
 
@@ -59,13 +62,27 @@ function fencedEffectsOn(database: TestDatabase) {
  * AC1): the published contract suites, each as `<contract> (MySQL …)`, and `store set` — the
  * fencing stores declare one backend — with the interleaving explorer on the fencing stores. One
  * database for the file, its tables under `prefix`, emptied before each case. Nothing is left out
- * (`without`). The erasure proof (`erasure:`) is agbossjs/mysql#3's.
+ * (`without`). The erasure proof (`erasure:`, agbossjs/agboss#1472, agbossjs/mysql#3): a canary in every field of every
+ * row, one scope erased (an actor anonymised), the raw tables read — its crash and recovery cases included; and the data
+ * map contract (agbossjs/agboss#1470): every table of the schema declared by a store's data map, 1 to 1.
  */
 /** The contracts a mutation shard's mutants are killed by (`scripts/mutation-shards.mjs`); all outside a shard run. */
 const CONTRACTS_OF_SHARD: Readonly<Record<string, readonly (keyof StoreSet)[]>> = {
   fencing: ["executionLease", "fencedEffect", "outboundCall", "executionAuditLog"],
   "effects-and-calls": ["executionLease", "fencedEffect", "outboundCall", "executionAuditLog"],
   money: ["costLedger"],
+  // the erasure's shards: the stores that keep actors and the jobs, beside the erasure and data map proofs
+  erasure: ["executionRecord", "pausedExecution", "executionHistory"],
+  actors: ["executionRecord", "pausedExecution", "executionHistory"],
+};
+
+/** The shards whose mutants the erasure proof kills (all of it outside a shard run). */
+const ERASURE_SHARDS: ReadonlySet<string> = new Set(["erasure", "actors"]);
+
+/** Whether this run proves the erasure: every run but a shard of other stores'. */
+const runsErasure = (): boolean => {
+  const shard = process.env.MUTATION_SHARD;
+  return shard === undefined || ERASURE_SHARDS.has(shard);
 };
 
 /** `stores` narrowed to the contracts of `MUTATION_SHARD`, or all of them outside a shard run. */
@@ -91,6 +108,7 @@ export function mysqlStoreConformance(prefix: string): void {
     reset: async () => {
       await truncateAll(database.url(), database.prefix);
     },
+    ...(runsErasure() ? { erasure: mysqlErasureTarget(database) } : {}),
     stores: storesOfShard({
       a2aDirectMessage: mysqlStore(database, (connection) => ({
         messages: new MySqlA2ADirectMessageRepository(connection),
@@ -150,5 +168,10 @@ export function mysqlStoreConformance(prefix: string): void {
           new MySqlRateLimitRepository(connection, seam.clock, seam.application),
       ),
     }),
+  });
+  dataMapContract({
+    name: prefix === "" ? "MySQL" : `MySQL, tables ${prefix}agboss_*`,
+    stores: MYSQL_STORES,
+    schema: () => schemaOf(database),
   });
 }

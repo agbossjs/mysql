@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import { MySqlConnection } from "../../src/connection/mysql-connection.js";
 import { isSupportedVersion } from "../../src/connection/server-session.js";
 import { MySqlUnsupportedVersionError } from "../../src/errors.js";
-import { serverUrl } from "../support/database.js";
+import { testDatabase } from "../support/database.js";
 import { fakeServer } from "../support/fake-server.js";
 
 describe("refuses MariaDB and MySQL < 8.0.22 (agbossjs/mysql#2 AC3)", () => {
+  // a migrated database: the start checks the schema after the server (agbossjs/mysql#3)
+  const database = testDatabase();
+
   it.each([
     "10.11.6-MariaDB",
     "5.5.5-10.11.6-MariaDB-1:10.11.6+maria~ubu2204",
@@ -41,7 +44,7 @@ describe("refuses MariaDB and MySQL < 8.0.22 (agbossjs/mysql#2 AC3)", () => {
   });
 
   it("starts on the test server (a supported MySQL) and sets its session up", async () => {
-    const connection = new MySqlConnection({ url: serverUrl() });
+    const connection = new MySqlConnection({ url: database.url() });
     await connection.onInit();
     const [row] = (
       await connection.pool.run(

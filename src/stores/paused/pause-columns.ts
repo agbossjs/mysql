@@ -9,7 +9,8 @@ import { jsonOf } from "../rows.js";
  * and the filters read are these: the status, the resolution time, the deadline and the reminder, the target, the
  * channel and the external reference, the assignees (a JSON array with a multi-valued index), the re-send look's
  * `asked_at`, `is_sent` and `is_reassignment`, the retention's `reassigned_to`, and the six poll columns (timer
- * metadata only). The record itself goes last.
+ * metadata only). The record itself goes last, then `actor_ids`: the actor ids the record names (agbossjs/agboss#1471),
+ * as the write guard left it.
  */
 export const PAUSE_COLUMNS = [
   "status",
@@ -31,6 +32,7 @@ export const PAUSE_COLUMNS = [
   "poll_consecutive_failures",
   "last_polled_at",
   "record",
+  "actor_ids",
 ] as const;
 
 /** The `SET` list of an update of every mirrored column. */
@@ -51,8 +53,12 @@ const msOf = (date: Date | undefined): number | null =>
 /** The record as the text its column keeps. */
 export const recordTextOf = (pause: PauseRecord): string => jsonOf(pause);
 
-/** The values of `PAUSE_COLUMNS`, in their order, of `pause` and its record's `text`. */
-export const columnValuesOf = (pause: PauseRecord, text: string): readonly unknown[] => [
+/** The values of `PAUSE_COLUMNS`, in their order, of `pause` (as the write guard left it), its record's `text` and the ids it names. */
+export const columnValuesOf = (
+  pause: PauseRecord,
+  text: string,
+  ids: readonly string[],
+): readonly unknown[] => [
   pause.status,
   msOf(pause.resolvedAt),
   msOf(pause.expiresAt),
@@ -72,4 +78,5 @@ export const columnValuesOf = (pause: PauseRecord, text: string): readonly unkno
   pause.pollConsecutiveFailures ?? null,
   msOf(pause.lastPolledAt),
   text,
+  jsonOf(ids),
 ];

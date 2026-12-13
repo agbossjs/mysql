@@ -52,6 +52,8 @@ describe("the rows a status change writes and reads", () => {
         actor: "ann",
         lease_token: 7,
         at: AT.getTime(),
+        // the actor ids the row names, for the anonymisation's index (agbossjs/mysql#3)
+        actor_ids: ["ann"],
       },
       {
         tenant_id: "acme",
@@ -64,8 +66,33 @@ describe("the rows a status change writes and reads", () => {
         actor: null,
         lease_token: null,
         at: AT.getTime(),
+        actor_ids: [],
       },
     ]);
+  });
+
+  it("a change with no actor asks nothing of the actor guard: no actor lock is taken (agbossjs/mysql#3)", async () => {
+    const { pool } = connectionTo(database.url(), database.prefix);
+
+    await pool.inTransaction((client) =>
+      appendStatus(
+        client,
+        {
+          tenantId: "no-actor",
+          threadId: "t",
+          toStatus: ThreadStatus.Running,
+          trigger: StatusTrigger.Start,
+        },
+        AT,
+      ),
+    );
+
+    expect(
+      await rawRows(
+        database.url(),
+        "SELECT tenant_id FROM agboss_actor_locks WHERE tenant_id = 'no-actor'",
+      ),
+    ).toEqual([]);
   });
 
   it("a record status that is no thread status writes nothing, and a repeat of the thread's status none", async () => {
