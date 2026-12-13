@@ -122,4 +122,21 @@ describe("a connection the server ended while the process slept", () => {
       await server.close();
     }
   });
+
+  it("a work that fails before any statement is never run again", async () => {
+    const connection = open();
+    let runs = 0;
+    const thrown = new Error("the work's own failure");
+    const failure = await connection.pool
+      .withSession(async () => {
+        runs += 1;
+        throw thrown;
+      })
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(failure).toBe(thrown);
+    expect(runs).toBe(1);
+  });
 });
