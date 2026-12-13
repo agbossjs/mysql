@@ -12,7 +12,7 @@ import { settingsOfResolved } from "../../src/connection/driver-settings.js";
 import { appendStatus } from "../../src/stores/status-log.js";
 import { onDatabase, testDatabase } from "../support/database.js";
 import { rawRows } from "../support/history-stores.js";
-import { rejectionOf } from "../support/migrations.js";
+import { freshDatabase, rejectionOf, untilNoOtherSession } from "../support/migrations.js";
 
 /**
  * The idle bound of a session (agbossjs/mysql#4, a leftover of #3; PostgreSQL's
@@ -123,11 +123,14 @@ describe("the side connection that seeds a tenant's lock row", () => {
     ).toEqual([{ tenant_id: "first-of-its-tenant" }]);
   });
 
-  it("is ended with the pool", async () => {
-    const connection = new MySqlConnection({ url: database.url(), poolSize: 1 });
+  it("is ended with the pool: no session of either is left on the server", async () => {
+    const url = await freshDatabase();
+    const connection = new MySqlConnection({ url, poolSize: 1 });
+    await connection.pool.run("SELECT 1");
     await connection.pool.seeder.run("SELECT 1");
     await connection.onDestroy();
 
+    await untilNoOtherSession(url);
     await expect(connection.pool.seeder.run("SELECT 1")).rejects.toThrow(/closed/iu);
   });
 });
