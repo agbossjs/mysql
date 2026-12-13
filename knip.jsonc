@@ -11,6 +11,8 @@
     "duplicates": "off",
     "enumMembers": "off",
   },
+  // `diff` is the system tool scripts/api-report.mjs shows a stale report with, not a package
+  "ignoreBinaries": ["diff"],
   "entry": [
     "src/index.ts",
     // the package's CLI (package.json#bin) and its migrations command

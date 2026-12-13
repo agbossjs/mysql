@@ -57,12 +57,16 @@
     "format:check": "prettier --check .",
     "pretest": "npm run build",
     "test": "vitest run",
+    "test:faults": "vitest run --config vitest.faults.config.ts",
     "check:suppressions": "node scripts/check-suppressions.mjs && node scripts/stryker-disables.mjs",
     "check:root": "node scripts/check-root.mjs",
     "check:knip": "knip",
-    "check:static": "npm run check:root && npm run format:check && npm run check:suppressions && npm run lint && npm run typecheck && npm run check:knip",
+    "check:static": "npm run check:root && npm run format:check && npm run check:suppressions && npm run lint && npm run typecheck && npm run check:knip && npm run check:api && npm run check:docs",
     "check": "npm run check:static && npm test",
-    "test:mutation": "stryker run"
+    "test:mutation": "stryker run",
+    "check:api": "npm run build && node scripts/api-report.mjs",
+    "api:update": "npm run build && node scripts/api-report.mjs --write",
+    "check:docs": "npm run build && node scripts/check-docs.mjs"
   },
   "peerDependencies": {
     "@agboss/core": "0.1.2",
@@ -78,6 +82,7 @@
     "@eslint/js": "^9.39.5",
     "@langchain/core": "^1.1.44",
     "@langchain/langgraph-checkpoint": "^1.2.0",
+    "@microsoft/api-extractor": "^7.61.0",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/instrumenter": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",

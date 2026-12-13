@@ -9,8 +9,14 @@
 export { MySqlConnection } from "./connection/mysql-connection.js";
 export { requireMySqlTransaction, type MySqlTransaction } from "./connection/ambient.js";
 export { MySqlActors } from "./stores/actors/mysql-actors.js";
-export type { Answer as MySqlAnswer, Session as MySqlSession } from "./connection/session.js";
-export type { MySqlPool } from "./connection/pool.js";
+export type {
+  Answer as MySqlAnswer,
+  Parameters as MySqlParameters,
+  Session as MySqlSession,
+  SessionOptions as MySqlSessionOptions,
+} from "./connection/session.js";
+export type { MySqlPool, PoolSettings as MySqlPoolSettings } from "./connection/pool.js";
+export type { Queryable as MySqlQueryable } from "./connection/query.js";
 export { MySqlDriver, type MySqlDriverOptions } from "./driver.js";
 export {
   migrateMySql,
