@@ -10,8 +10,11 @@ import { createConnection, createServer, type AddressInfo, type Socket } from "n
  */
 export interface CommitCuttingProxy {
   readonly url: string;
-  /** Arms one cut: the next COMMIT after `marker` on a link. */
-  arm(marker: string, answer?: (sequence: number) => Buffer): void;
+  /**
+   * Arms one cut: the next COMMIT after `marker` on a link. `keepLink`: the server's answer is
+   * swallowed and `answer` written in its place, the link left open (the client goes on using it).
+   */
+  arm(marker: string, answer?: (sequence: number) => Buffer, keepLink?: boolean): void;
   /** How many answers it kept from the client. */
   readonly cuts: number;
   close(): Promise<void>;
@@ -40,6 +43,7 @@ export function errPacket(
 interface Armed {
   readonly marker: string;
   readonly answer: ((sequence: number) => Buffer) | undefined;
+  readonly keepLink: boolean;
 }
 
 export async function commitCuttingProxy(serverUrl: string): Promise<CommitCuttingProxy> {
@@ -68,6 +72,12 @@ export async function commitCuttingProxy(serverUrl: string): Promise<CommitCutti
       }
       cuts += 1;
       const answer = cutting.answer?.(chunk[3] ?? 1);
+      if (cutting.keepLink && answer !== undefined) {
+        cutting = undefined;
+        sawMarker = false;
+        client.write(answer);
+        return;
+      }
       upstream.destroy();
       if (answer === undefined) client.destroy();
       else client.end(answer);
@@ -85,15 +95,19 @@ export async function commitCuttingProxy(serverUrl: string): Promise<CommitCutti
   url.port = String((server.address() as AddressInfo).port);
   return {
     url: url.toString(),
-    arm: (marker, answer) => {
-      armed = { marker, answer };
+    arm: (marker, answer, keepLink = false) => {
+      armed = { marker, answer, keepLink };
     },
     get cuts() {
       return cuts;
     },
     close: async () => {
       for (const socket of sockets) socket.destroy();
-      await new Promise<void>((resolve) => server.close(() => { resolve(); }));
+      await new Promise<void>((resolve) =>
+        server.close(() => {
+          resolve();
+        }),
+      );
     },
   };
 }

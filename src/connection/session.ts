@@ -1,7 +1,7 @@
 import type { PoolConnection } from "mysql2/promise";
 import { MySqlParameterError } from "../errors.js";
 import type { MySqlActors } from "../stores/actors/mysql-actors.js";
-import { isCommit, isLostConnection, outcomeOf } from "./outcome.js";
+import { isCommit, isEndedBefore, isLostConnection, outcomeOf } from "./outcome.js";
 
 /**
  * One connection of the pool as the stores use it: every statement written with the package's
@@ -28,16 +28,13 @@ export const CLIENT_TIMEOUT_MARGIN = 1000;
 /** `agboss_` at the start of a name: every table, index and constraint of the schema. */
 const TABLE_NAME = /\bagboss_/gu;
 
-/** The statement with every `agboss_` name under `prefix`, cached per text. */
+/** The statement with every `agboss_` name under `prefix` (none: the statement as it is), cached per text. */
 export function prefixedOf(prefix: string): (sql: string) => string {
-  if (prefix === "") return (sql) => sql;
   const cache = new Map<string, string>();
   return (sql) => {
-    let found = cache.get(sql);
-    if (found === undefined) {
-      found = sql.replace(TABLE_NAME, `${prefix}agboss_`);
-      cache.set(sql, found);
-    }
+    const found = cache.get(sql) ?? sql.replace(TABLE_NAME, `${prefix}agboss_`);
+    // Stryker disable next-line CallExpression: the cache only spares the rewrite of a text seen before, which gives the same text again
+    cache.set(sql, found);
     return found;
   };
 }
@@ -47,7 +44,7 @@ function refusedKindOf(value: unknown): string | undefined {
   if (value === null || typeof value === "string" || typeof value === "boolean") return undefined;
   if (typeof value === "number") return Number.isFinite(value) ? undefined : String(value);
   if (typeof value === "bigint" || Buffer.isBuffer(value)) return undefined;
-  return value === undefined ? "undefined" : Array.isArray(value) ? "an array" : typeof value;
+  return Array.isArray(value) ? "an array" : typeof value;
 }
 
 /** `parameters` as the driver takes them; `MySqlParameterError` for one that is no plain value. */
@@ -59,8 +56,8 @@ export function checkedParameters(parameters: Parameters): unknown[] {
   return [...parameters];
 }
 
-const isBegin = (sql: string): boolean => /^\s*(?:begin|start\s+transaction)\b/iu.test(sql);
-const isEnd = (sql: string): boolean => /^\s*(?:commit|rollback)\b/iu.test(sql);
+export const isBegin = (sql: string): boolean => /^\s*(?:begin|start\s+transaction)\b/iu.test(sql);
+export const isEnd = (sql: string): boolean => /^\s*(?:commit|rollback)\b/iu.test(sql);
 
 /** The answer of a statement, rows or a write's counts, as `Answer`. */
 function answerOf(result: unknown): Answer {
@@ -82,6 +79,8 @@ export class Session {
   #longTimeout: number | undefined;
   #poisonedBy: Error | undefined;
   #isBroken = false;
+  #hasAnswered = false;
+  #wasEndedBefore = false;
 
   constructor(
     readonly connection: PoolConnection,
@@ -96,6 +95,15 @@ export class Session {
   /** Whether the connection must not go back to the pool (lost, stuck, or of unknown state). */
   get isBroken(): boolean {
     return this.#isBroken;
+  }
+
+  /**
+   * Whether the session's first statement met the server's notice that it had ended the session for
+   * inactivity (agbossjs/mysql#4): nothing of the session ever ran, so its work may run again on
+   * another connection.
+   */
+  get wasEndedBefore(): boolean {
+    return this.#wasEndedBefore;
   }
 
   /** The statements of the transaction run under `timeout` ms until it ends (a retention's delete). */
@@ -125,8 +133,10 @@ export class Session {
         timeout: timeout + CLIENT_TIMEOUT_MARGIN,
       });
       this.#track(sql);
+      this.#hasAnswered = true;
       return answerOf(result);
     } catch (error) {
+      this.#wasEndedBefore = !this.#hasAnswered && isEndedBefore(error);
       if (isEnd(sql)) this.#endTransaction();
       const outcome = outcomeOf(error, {
         sql,

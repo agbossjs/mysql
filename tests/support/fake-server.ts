@@ -10,6 +10,8 @@ export interface FakeServer {
   readonly url: string;
   /** The statements the server was sent, in order. */
   readonly statements: readonly string[];
+  /** How many client connections are open now. */
+  readonly open: number;
   close(): Promise<void>;
 }
 
@@ -29,7 +31,12 @@ const VERSION_COLUMN = {
 
 export async function fakeServer(version: string): Promise<FakeServer> {
   const statements: string[] = [];
+  let open = 0;
   const server = mysql.createServer((connection) => {
+    open += 1;
+    (Reflect.get(connection, "stream") as NodeJS.EventEmitter).once("close", () => {
+      open -= 1;
+    });
     connection.serverHandshake({
       protocolVersion: 10,
       serverVersion: version,
@@ -60,6 +67,9 @@ export async function fakeServer(version: string): Promise<FakeServer> {
   return {
     url: `mysql://root:pw@127.0.0.1:${String(port)}/app`,
     statements,
+    get open() {
+      return open;
+    },
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => {

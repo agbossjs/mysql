@@ -9,13 +9,9 @@ export const DEFAULT_CONNECT_TIMEOUT = 10_000;
 
 /** The URL's `connectTimeout` in ms when it names a positive whole one, else the default. */
 export function connectTimeoutOf(url: string): number {
-  let named: string | null = null;
-  try {
-    named = new URL(url).searchParams.get("connectTimeout");
-  } catch {
-    return DEFAULT_CONNECT_TIMEOUT;
-  }
-  const value = named === null ? Number.NaN : Number(named);
+  const named = URL.canParse(url) ? new URL(url).searchParams.get("connectTimeout") : null;
+  // none (null), empty or not a positive whole number: the default
+  const value = Number(named);
   return Number.isInteger(value) && value > 0 ? value : DEFAULT_CONNECT_TIMEOUT;
 }
 

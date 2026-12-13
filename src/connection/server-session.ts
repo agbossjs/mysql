@@ -28,8 +28,11 @@ export function sessionStatementsOf(
   ];
 }
 
-/** The oldest MySQL the stores run on: 8.0.22 (agbossjs/mysql#1 constraint). */
-const OLDEST: readonly [number, number, number] = [8, 0, 22];
+/**
+ * The oldest MySQL the stores run on: 8.0.22 (agbossjs/mysql#1 constraint), as major × 10⁶ + minor ×
+ * 10³ + patch (a MySQL minor or patch never reaches 1000).
+ */
+const OLDEST = 8_000_022;
 
 const VERSION = /^(\d+)\.(\d+)\.(\d+)/u;
 
@@ -38,12 +41,7 @@ export function isSupportedVersion(version: string): boolean {
   if (/mariadb/iu.test(version)) return false;
   const parts = VERSION.exec(version);
   if (parts === null) return false;
-  const found = [Number(parts[1]), Number(parts[2]), Number(parts[3])];
-  for (const [index, oldest] of OLDEST.entries()) {
-    const part = found[index] ?? 0;
-    if (part !== oldest) return part > oldest;
-  }
-  return true;
+  return Number(parts[1]) * 1_000_000 + Number(parts[2]) * 1000 + Number(parts[3]) >= OLDEST;
 }
 
 /** `MySqlUnsupportedVersionError` for a server this package does not run on. */

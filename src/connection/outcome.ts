@@ -56,6 +56,16 @@ export function isServerAnswer(error: unknown): boolean {
   return typeof sqlState === "string" && REFUSAL_CLASSES.has(sqlState.slice(0, 2));
 }
 
+/**
+ * The server's notice that it ended the session for inactivity (`ER_CLIENT_INTERACTION_TIMEOUT`,
+ * 4031, the idle bound): sent before the statement that reads it, which the server never ran.
+ */
+const ER_CLIENT_INTERACTION_TIMEOUT = 4031;
+
+/** Whether `error` proves its statement never reached a live session: the server had ended it before. */
+export const isEndedBefore = (error: unknown): boolean =>
+  propertyOf(error, "errno") === ER_CLIENT_INTERACTION_TIMEOUT;
+
 /** Whether the connection is past use after `error` (lost, stuck or of unknown state). */
 export const isLostConnection = (error: unknown): boolean =>
   propertyOf(error, "fatal") === true ||
