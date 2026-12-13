@@ -45,10 +45,9 @@ const KeysOf = z.array(z.object({ tenant_id: z.string(), pause_id: z.string() })
 const CHUNK = 200;
 
 /** The keys as one `(tenant_id, pause_id) IN (…)` list and its values. */
-function inKeys(keys: z.infer<typeof KeysOf>, alias = ""): { sql: string; values: string[] } {
-  const prefix = alias === "" ? "" : `${alias}.`;
+function inKeys(keys: z.infer<typeof KeysOf>): { sql: string; values: string[] } {
   return {
-    sql: `(${prefix}tenant_id, ${prefix}pause_id) IN (${keys.map(() => "(?, ?)").join(", ")})`,
+    sql: `(tenant_id, pause_id) IN (${keys.map(() => "(?, ?)").join(", ")})`,
     values: keys.flatMap((key) => [key.tenant_id, key.pause_id]),
   };
 }
@@ -76,7 +75,7 @@ async function removableAmong(
   cutoff: number,
   keys: z.infer<typeof KeysOf>,
 ): Promise<z.infer<typeof KeysOf>> {
-  const list = inKeys(keys, "p");
+  const list = inKeys(keys);
   return KeysOf.parse(
     await rowsOf(
       database,
@@ -104,7 +103,7 @@ async function lockedCandidates(
   const chunks: z.infer<typeof KeysOf>[] = [];
   for (let from = 0; from < candidates.length; from += CHUNK) {
     const chunk = candidates.slice(from, from + CHUNK);
-    const list = inKeys(chunk, "p");
+    const list = inKeys(chunk);
     await rowsOf(
       database,
       `SELECT p.tenant_id FROM agboss_pauses p ${BY_KEY} WHERE ${list.sql} ${CANDIDATE_LOCK}`,

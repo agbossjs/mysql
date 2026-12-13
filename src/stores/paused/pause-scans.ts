@@ -31,6 +31,7 @@ export function assertPauseFilter(filter: PauseFilter): void {
 
 /** The insertion sequence a cursor continues after (text of digits); no cursor: from the start. */
 export function seqOfCursor(cursor: string | undefined): string {
+  // Stryker disable next-line StringLiteral: the text of no cursor is read as a number, and "" is 0 as "0" is
   if (cursor === undefined) return "0";
   if (!/^\d+$/.test(cursor) || !Number.isSafeInteger(Number(cursor)))
     throw new TypeError(`${JSON.stringify(cursor)} is not a pause page cursor`);
@@ -43,10 +44,10 @@ const SequencedRow = z.object({ seq: z.union([z.number(), z.string()]), record: 
 export function pageOf(rows: readonly unknown[], limit: number): PausePage {
   const sequenced = rows.map((row) => SequencedRow.parse(row));
   const page = sequenced.slice(0, limit);
-  const last = page.at(-1)?.seq; // undefined only for an empty page, which has no more after it
+  const last = sequenced.length > limit ? page.at(-1) : undefined;
   return {
     pauses: page.map(recordOfRow),
-    ...(sequenced.length > limit && last !== undefined ? { next: String(last) } : {}),
+    ...(last === undefined ? {} : { next: String(last.seq) }),
   };
 }
 

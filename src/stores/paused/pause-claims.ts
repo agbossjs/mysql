@@ -19,8 +19,6 @@ export const MAILBOX = "pause mailbox";
 /** The key of a mailbox row, for setting it aside when its notices do not read. */
 const MailboxKey = z.object({ tenant_id: z.string(), pause_id: z.string(), recipient: z.string() });
 
-const StaleRow = MailboxKey.extend({ head_written_at: Instant });
-
 /** The problem a mailbox row that does not read is set aside with. */
 export const UNREADABLE_MAILBOX = "unreadable mailbox";
 
@@ -117,10 +115,10 @@ export async function setAsideStale(
 ): Promise<readonly SetAsideMailbox[]> {
   assertInstants(MAILBOX, { before, at });
   return pool.inTransaction(async (database) => {
-    const rows = z.array(StaleRow).parse(
+    const rows = z.array(MailboxKey).parse(
       await rowsOf(
         database,
-        `SELECT tenant_id, pause_id, recipient, head_written_at FROM agboss_pause_notices
+        `SELECT tenant_id, pause_id, recipient FROM agboss_pause_notices
          WHERE head_written_at < ? AND (claimed_until IS NULL OR claimed_until <= ?) ${NOT_DEAD}
          ORDER BY head_written_at LIMIT ? ${ROW_LOCK}`,
         [before.getTime(), at.getTime(), limit],
@@ -133,8 +131,11 @@ export async function setAsideStale(
          WHERE ${OF_MAILBOX}`,
         [problem, row.tenant_id, row.pause_id, row.recipient],
       );
-    return [...rows]
-      .sort((a, b) => a.head_written_at.getTime() - b.head_written_at.getTime())
-      .map((row) => ({ tenantId: row.tenant_id, pauseId: row.pause_id, recipient: row.recipient }));
+    // in the order the statement read them: the oldest head first
+    return rows.map((row) => ({
+      tenantId: row.tenant_id,
+      pauseId: row.pause_id,
+      recipient: row.recipient,
+    }));
   });
 }
