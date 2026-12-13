@@ -20,6 +20,7 @@ export {
 } from "./migrations/migrate.js";
 export {
   DEFAULT_COMMAND_TIMEOUT,
+  DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT,
   DEFAULT_POOL_SIZE,
   LONG_COMMAND_TIMEOUT,
   MAX_POOL_SIZE,

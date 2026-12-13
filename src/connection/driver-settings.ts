@@ -32,11 +32,18 @@ const Resolved = z.object({
   poolSize: z.number().optional(),
   schemaSetup: z.enum(SchemaSetup).optional(),
   commandTimeout: z.number().optional(),
+  idleInTransactionTimeout: z.number().optional(),
 });
 
 /** The timeouts of the driver's options the connection uses, as settings fields. */
-export const timeoutSettingsOf = (timeouts: DriverTimeouts | undefined): Record<string, number> =>
-  timeouts?.commandTimeout === undefined ? {} : { commandTimeout: timeouts.commandTimeout };
+export const timeoutSettingsOf = (
+  timeouts: DriverTimeouts | undefined,
+): Record<string, number> => ({
+  ...(timeouts?.commandTimeout === undefined ? {} : { commandTimeout: timeouts.commandTimeout }),
+  ...(timeouts?.idleInTransactionTimeout === undefined
+    ? {}
+    : { idleInTransactionTimeout: timeouts.idleInTransactionTimeout }),
+});
 
 /** The connection settings of a driver's resolved settings; `MySqlSettingsError` for one that is none. */
 export function settingsOfResolved(resolved: ResolvedSettings): MySqlConnectionSettings {
@@ -53,5 +60,9 @@ export function settingsOfResolved(resolved: ResolvedSettings): MySqlConnectionS
     poolSize: checkedPoolSizeOf(parsed.data.poolSize),
     schemaSetup: parsed.data.schemaSetup,
     commandTimeout: checkedTimeoutOf("commandTimeout", parsed.data.commandTimeout),
+    idleInTransactionTimeout: checkedTimeoutOf(
+      "idleInTransactionTimeout",
+      parsed.data.idleInTransactionTimeout,
+    ),
   };
 }

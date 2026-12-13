@@ -17,6 +17,7 @@ import {
   checkedTablePrefixOf,
   checkedTimeoutOf,
   DEFAULT_COMMAND_TIMEOUT,
+  DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT,
   type MySqlConnectionSettings,
 } from "./settings.js";
 
@@ -72,6 +73,9 @@ export class MySqlConnection implements OnInit, OnDestroy, OnAbandon {
       poolSize: checkedPoolSizeOf(settings.poolSize),
       commandTimeout:
         checkedTimeoutOf("commandTimeout", settings.commandTimeout) ?? DEFAULT_COMMAND_TIMEOUT,
+      idleTimeout:
+        checkedTimeoutOf("idleInTransactionTimeout", settings.idleInTransactionTimeout) ??
+        DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT,
     });
   }
 
