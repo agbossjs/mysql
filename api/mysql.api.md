@@ -978,6 +978,7 @@ export class MySqlSession {
     run(sql: string, parameters?: MySqlParameters): Promise<MySqlAnswer>;
     runVerbatim(sql: string, parameters?: MySqlParameters): Promise<MySqlAnswer>;
     useLongTimeout(timeout: number): void;
+    get wasEndedBefore(): boolean;
 }
 
 // @public
