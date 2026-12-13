@@ -68,6 +68,32 @@ export const SHARDS = {
     mutate: ["src/stores/mysql-cost-ledger.repository.ts", "src/stores/cost-ledger/*.ts"],
     tests: [CONFORMANCE, "tests/stores/cost-ledger*.test.ts"],
   },
+  // the pauses (agbossjs/agboss#1307): the paused execution and its pause rows, notices, polls, timers,
+  // reassignment and retention, the paused runs and the pause queries
+  pauses: {
+    timeoutMS: 120_000,
+    mutate: [
+      "src/stores/mysql-paused-execution.repository.ts",
+      "src/stores/mysql-paused-runs.repository.ts",
+      "src/stores/mysql-pause-queries.repository.ts",
+      "src/stores/mysql-pause-polls.repository.ts",
+      "src/stores/paused/*.ts",
+      // the paused run's and the pause's JSON, read back by the core
+      "src/stores/framework-json.ts",
+    ],
+    tests: [CONFORMANCE, "tests/stores/{pause*,paused*}.test.ts"],
+  },
+  // the bound of every store call (agbossjs/agboss#928, #1017, agbossjs/mysql#4): the session's setup
+  // (READ COMMITTED, the command timeout, the idle bound), a statement's timeout, its outcome read as
+  // known, unknown or a timeout, a connection past trust destroyed, the pool and its side connection,
+  // the settings and their ranges
+  "store-bound": {
+    timeoutMS: 120_000,
+    mutate: [
+      "src/connection/{outcome,session,query,server-session,pool-options,pool,settings,driver-settings}.ts",
+    ],
+    tests: ["tests/connection/*.test.ts"],
+  },
   // the schema's migrations (agbossjs/mysql#3 AC1): the run's GET_LOCK, the `applying` → `applied` history, the
   // checksums, the live-lease guard, the start's check and the command
   migrations: {

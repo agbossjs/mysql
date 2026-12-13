@@ -71,6 +71,7 @@ const CONTRACTS_OF_SHARD: Readonly<Record<string, readonly (keyof StoreSet)[]>> 
   fencing: ["executionLease", "fencedEffect", "outboundCall", "executionAuditLog"],
   "effects-and-calls": ["executionLease", "fencedEffect", "outboundCall", "executionAuditLog"],
   money: ["costLedger"],
+  pauses: ["pausedExecution"],
   // the erasure's shards: the stores that keep actors and the jobs, beside the erasure and data map proofs
   erasure: ["executionRecord", "pausedExecution", "executionHistory"],
   actors: ["executionRecord", "pausedExecution", "executionHistory"],
