@@ -136,6 +136,7 @@ describe("a recording on the fence row", () => {
 
     expect(refused).toMatchObject({ kind: "unreadable-record" });
     expect(String(refused)).toContain("s-5");
+    expect(String(refused)).toContain("pending steer");
     expect(String(refused)).not.toContain("pii");
   });
 });
@@ -174,11 +175,21 @@ describe("what refuses a recording, in Decision 46's order, writing nothing", ()
     );
 
     expect(refusals[0]).toBeInstanceOf(ExecutionError.Erased);
+    expect(refusals[0]).toMatchObject({
+      scopeKey: "steer",
+      tenantId: "acme",
+      leaseExecutionId: "r-erased",
+      rootExecutionId: "r-erased",
+      token: 0,
+      effect: "recordSteer",
+    });
     expect(refusals[1]).toBeInstanceOf(ErasureInProgressError);
     expect(refusals[2]).toBeInstanceOf(ExecutionError.AlreadyTerminal);
     expect(refusals[3]).toBeInstanceOf(ExecutionError.AlreadyTerminal);
     expect(refusals[4]).toBeInstanceOf(ExecutionError.Held);
-    expect(String(refusals[2])).toContain("the execution is being cancelled: it takes no directive");
+    expect(String(refusals[2])).toContain(
+      "the execution is being cancelled: it takes no directive",
+    );
     expect(String(refusals[3])).toContain("the execution is being stopped: it takes no directive");
     expect(String(refusals[4])).toContain(
       "the execution is held by the framework: lift the hold before steering it",
