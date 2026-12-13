@@ -29,7 +29,14 @@ const VERSION_COLUMN = {
   decimals: 0,
 };
 
-export async function fakeServer(version: string): Promise<FakeServer> {
+/** A statement the server answers with an error instead of an OK: `match`ed by its text, `errno` the error's number. */
+export interface FakeFailure {
+  readonly match: RegExp;
+  readonly errno: number;
+  readonly message: string;
+}
+
+export async function fakeServer(version: string, failure?: FakeFailure): Promise<FakeServer> {
   const statements: string[] = [];
   let open = 0;
   const server = mysql.createServer((connection) => {
@@ -52,6 +59,8 @@ export async function fakeServer(version: string): Promise<FakeServer> {
       statements.push(sql);
       if (/VERSION\(\)/iu.test(sql))
         connection.writeTextResult([{ version }], [VERSION_COLUMN] as never);
+      else if (failure?.match.test(sql) === true)
+        connection.writeError({ code: failure.errno, message: failure.message });
       else connection.writeOk();
     });
     connection.on("error", () => undefined);

@@ -28,13 +28,25 @@ export const CLIENT_TIMEOUT_MARGIN = 1000;
 /** `agboss_` at the start of a name: every table, index and constraint of the schema. */
 const TABLE_NAME = /\bagboss_/gu;
 
-/** The statement with every `agboss_` name under `prefix` (none: the statement as it is), cached per text. */
-export function prefixedOf(prefix: string): (sql: string) => string {
-  const cache = new Map<string, string>();
+/**
+ * The most statement texts a prefix's cache keeps (agbossjs/mysql#4): the stores' own statements are
+ * a few hundred fixed texts; a text past the bound (an application's statement with inlined values)
+ * is rewritten each time, never kept, so the cache never grows without limit.
+ */
+export const MAX_CACHED_STATEMENTS = 1000;
+
+/**
+ * The statement with every `agboss_` name under `prefix`: as it is for no prefix (nothing cached),
+ * else rewritten, the first `MAX_CACHED_STATEMENTS` texts cached in `cache`.
+ */
+export function prefixedOf(
+  prefix: string,
+  cache = new Map<string, string>(),
+): (sql: string) => string {
+  if (prefix === "") return (sql) => sql;
   return (sql) => {
     const found = cache.get(sql) ?? sql.replace(TABLE_NAME, `${prefix}agboss_`);
-    // Stryker disable next-line CallExpression: the cache only spares the rewrite of a text seen before, which gives the same text again
-    cache.set(sql, found);
+    if (cache.size < MAX_CACHED_STATEMENTS) cache.set(sql, found);
     return found;
   };
 }

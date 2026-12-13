@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { MySqlConnection } from "../../src/index.js";
 import { onDatabase, testDatabase } from "../support/database.js";
+import { fakeServer } from "../support/fake-server.js";
 
 /**
  * A pooled connection the server ended while the process could not hear it (agbossjs/mysql#4: a pod
@@ -93,5 +94,32 @@ describe("a connection the server ended while the process slept", () => {
       { n: number }[],
     ];
     expect(rows[0]?.n).toBe(1);
+  });
+
+  it("the retry is bounded: a server that answers every try with the notice gets two tries of the work, then its error", async () => {
+    const server = await fakeServer("8.4.3", {
+      match: /STALE/u,
+      errno: 4031,
+      message: "The client was disconnected by the server because of inactivity.",
+    });
+    const connection = new MySqlConnection({ url: server.url, poolSize: 3 });
+    try {
+      let tries = 0;
+      const failure = await connection.pool
+        .withSession(async (session) => {
+          tries += 1;
+          await session.run("SELECT STALE");
+        })
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+      expect(tries).toBe(2);
+      expect(Reflect.get(Object(failure), "errno")).toBe(4031);
+      expect(server.statements.filter((sql) => sql.includes("STALE"))).toHaveLength(2);
+    } finally {
+      await connection.onDestroy();
+      await server.close();
+    }
   });
 });

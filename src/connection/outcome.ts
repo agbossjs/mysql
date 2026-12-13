@@ -71,6 +71,7 @@ export const isLostConnection = (error: unknown): boolean =>
   propertyOf(error, "fatal") === true ||
   isClientTimeout(error) ||
   isClientTimeout(propertyOf(error, "cause")) ||
+  isEndedBefore(error) ||
   error instanceof StoreError.OutcomeUnknown;
 
 /** A statement that is not a write: a read, or a session command with no effect on the data. */

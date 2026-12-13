@@ -11,7 +11,13 @@ import {
 } from "../../src/connection/outcome.js";
 import { connectTimeoutOf, DEFAULT_CONNECT_TIMEOUT } from "../../src/connection/pool-options.js";
 import { isSupportedVersion, sessionStatementsOf } from "../../src/connection/server-session.js";
-import { checkedParameters, isBegin, isEnd } from "../../src/connection/session.js";
+import {
+  checkedParameters,
+  isBegin,
+  isEnd,
+  MAX_CACHED_STATEMENTS,
+  prefixedOf,
+} from "../../src/connection/session.js";
 import {
   checkedPoolSizeOf,
   checkedTablePrefixOf,
@@ -79,6 +85,33 @@ describe("the URL's connect timeout", () => {
         DEFAULT_CONNECT_TIMEOUT,
       );
     expect(connectTimeoutOf("not a url")).toBe(DEFAULT_CONNECT_TIMEOUT);
+  });
+});
+
+describe("the prefix's rewrite and its cache", () => {
+  it("no prefix: the statement as it is, nothing cached", () => {
+    const cache = new Map<string, string>();
+    const prefixed = prefixedOf("", cache);
+    expect(prefixed("SELECT a FROM agboss_t")).toBe("SELECT a FROM agboss_t");
+    expect(cache.size).toBe(0);
+  });
+
+  it("a prefix: every schema name rewritten, the same answer from the cache, which keeps at most its bound", () => {
+    const cache = new Map<string, string>();
+    const prefixed = prefixedOf("p_", cache);
+    expect(prefixed("SELECT a FROM agboss_t JOIN agboss_u")).toBe(
+      "SELECT a FROM p_agboss_t JOIN p_agboss_u",
+    );
+    expect(cache.size).toBe(1);
+    expect(prefixed("SELECT a FROM agboss_t JOIN agboss_u")).toBe(
+      "SELECT a FROM p_agboss_t JOIN p_agboss_u",
+    );
+    for (let n = 0; n < MAX_CACHED_STATEMENTS + 5; n += 1)
+      expect(prefixed(`SELECT ${String(n)} FROM agboss_t`)).toBe(
+        `SELECT ${String(n)} FROM p_agboss_t`,
+      );
+    expect(MAX_CACHED_STATEMENTS).toBe(1000);
+    expect(cache.size).toBe(MAX_CACHED_STATEMENTS);
   });
 });
 
@@ -162,6 +195,7 @@ describe("which errors are a timeout, a lost connection or an unknown outcome", 
         }),
       ),
     ).toBe(true);
+    expect(isLostConnection(errorOf({ fatal: false, errno: 4031 }))).toBe(true);
     expect(isLostConnection(errorOf({ fatal: false, errno: 1062 }))).toBe(false);
     expect(isLostConnection(errorOf({ cause: errorOf({ fatal: true }) }))).toBe(false);
     expect(isLostConnection({ fatal: true })).toBe(false);

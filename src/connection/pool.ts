@@ -142,24 +142,26 @@ export class MySqlPool implements Queryable {
   }
 
   /**
-   * `work` on a connection of `pool`; again on another when its first statement met the server's
+   * `work` on a connection of `pool`; once more on another when its first statement met the server's
    * notice that the connection had been ended for inactivity before it (agbossjs/mysql#4: a pod frozen
    * past the idle bound wakes with such connections in its pool) — the server ran nothing of it.
    */
   async #withSession<TResult>(
     pool: Pool,
     work: (session: Session) => Promise<TResult>,
+    retries = 1,
   ): Promise<TResult> {
     const session = await this.#checkout(pool);
     try {
       return await work(session);
     } catch (error) {
-      // each such connection is destroyed: the tries end with the pool's stale connections
-      if (!session.wasEndedBefore) throw error;
-      return await this.#withSession(pool, work);
+      if (retries === 0 || !session.wasEndedBefore) throw error;
     } finally {
+      // the ended connection was destroyed, before any other is taken
       this.#giveBack(session);
     }
+    // nothing of `work` ran on the server: once more, on another connection, never again after it
+    return this.#withSession(pool, work, retries - 1);
   }
 
   async #checkout(pool: Pool): Promise<Session> {
