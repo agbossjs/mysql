@@ -8,6 +8,7 @@ import { MySqlConnection } from "../connection/mysql-connection.js";
 import { changesOf, firstRowOf } from "../connection/query.js";
 import { COLUMNS, KEY, keyOf, recordOf } from "./mesh-requests/mesh-request-rows.js";
 import { assertNotBlocked } from "./erasure/erasure-claim.js";
+import { underClaimLock } from "./erasure/erasure-locks.js";
 import { savedIfAbsent } from "./mesh-requests/mesh-request-save.js";
 import { jsonOf } from "./rows.js";
 import type { DataMap } from "@agboss/core";
@@ -51,7 +52,7 @@ export class MySqlMeshRequestRepository extends MeshRequestRepository {
     // the tenant's erasure block is read in the write's own transaction (agbossjs/agboss#1471, D25)
     return savedIfAbsent(
       (work) =>
-        this.connection.pool.inTransaction(async (client) => {
+        underClaimLock(this.connection.pool, record.tenantId, async (client) => {
           await assertNotBlocked(client, { tenantId: record.tenantId });
           return work(client);
         }),

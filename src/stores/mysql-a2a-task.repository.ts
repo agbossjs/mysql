@@ -15,6 +15,7 @@ import { Injectable, type StoreDescriptor } from "@agboss/core";
 import { MySqlConnection } from "../connection/mysql-connection.js";
 import { changesOf, firstRowOf } from "../connection/query.js";
 import { assertNotBlocked } from "./erasure/erasure-claim.js";
+import { underClaimLock } from "./erasure/erasure-locks.js";
 import { pageOf } from "./a2a-tasks/a2a-task-pages.js";
 import { MESSAGE_KEY, messageKeyOf, TERMINAL_STATES, taskOf } from "./a2a-tasks/a2a-task-rows.js";
 import {
@@ -79,43 +80,47 @@ export class MySqlA2ATaskRepository extends A2ATaskRepository {
   }
 
   saveIfAbsent(task: NewA2ATask): Promise<A2ATaskSave> {
-    return this.connection.pool.inTransaction(async (client): Promise<A2ATaskSave> => {
-      await assertNotBlocked(client, {
-        tenantId: task.tenantId,
-        ownerId: task.ownerId,
-        threadId: task.contextId,
-      });
-      const message: A2AMessageRecord = {
-        endpoint: task.endpoint,
-        tenantId: task.tenantId,
-        ownerId: task.ownerId,
-        messageId: task.messageId,
-        requestHash: task.requestHash,
-        taskId: task.taskId,
-        savedAt: task.acceptedAt,
-      };
-      const kept = await savedOrKept(client, message);
-      if (kept !== undefined)
-        return {
-          status: A2ATaskSaveStatus.MessageTaken,
-          message: kept,
-          task: await taskAt(client, kept),
+    return underClaimLock(
+      this.connection.pool,
+      task.tenantId,
+      async (client): Promise<A2ATaskSave> => {
+        await assertNotBlocked(client, {
+          tenantId: task.tenantId,
+          ownerId: task.ownerId,
+          threadId: task.contextId,
+        });
+        const message: A2AMessageRecord = {
+          endpoint: task.endpoint,
+          tenantId: task.tenantId,
+          ownerId: task.ownerId,
+          messageId: task.messageId,
+          requestHash: task.requestHash,
+          taskId: task.taskId,
+          savedAt: task.acceptedAt,
         };
-      const record: A2ATaskRecord = {
-        ...taskFieldsOf(task),
-        version: 1,
-        statusAt: task.acceptedAt,
-      };
-      if (!(await insertedTask(client, record))) {
-        await changesOf(
-          client,
-          `DELETE FROM agboss_a2a_messages WHERE ${MESSAGE_KEY}`,
-          messageKeyOf(task),
-        );
-        return { status: A2ATaskSaveStatus.TaskIdTaken };
-      }
-      return { status: A2ATaskSaveStatus.Saved, task: record };
-    });
+        const kept = await savedOrKept(client, message);
+        if (kept !== undefined)
+          return {
+            status: A2ATaskSaveStatus.MessageTaken,
+            message: kept,
+            task: await taskAt(client, kept),
+          };
+        const record: A2ATaskRecord = {
+          ...taskFieldsOf(task),
+          version: 1,
+          statusAt: task.acceptedAt,
+        };
+        if (!(await insertedTask(client, record))) {
+          await changesOf(
+            client,
+            `DELETE FROM agboss_a2a_messages WHERE ${MESSAGE_KEY}`,
+            messageKeyOf(task),
+          );
+          return { status: A2ATaskSaveStatus.TaskIdTaken };
+        }
+        return { status: A2ATaskSaveStatus.Saved, task: record };
+      },
+    );
   }
 
   async saveMessageIfAbsent(message: A2AMessageRecord): Promise<A2AMessageRecord | undefined> {

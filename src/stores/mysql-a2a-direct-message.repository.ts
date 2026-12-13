@@ -13,6 +13,7 @@ import {
 import { MySqlConnection } from "../connection/mysql-connection.js";
 import { changesOf, rowsOf } from "../connection/query.js";
 import { assertNotBlocked } from "./erasure/erasure-claim.js";
+import { underClaimLock } from "./erasure/erasure-locks.js";
 import { MESSAGE_KEY, messageKeyOf } from "./a2a-tasks/a2a-task-rows.js";
 import { checkedLimit, directMessageOf } from "./a2a-direct-messages/a2a-direct-message-rows.js";
 import {
@@ -96,7 +97,7 @@ export class MySqlA2ADirectMessageRepository extends A2ADirectMessageRepository 
 
   saveIfAbsent(message: NewA2ADirectMessage): Promise<A2ADirectMessageSave> {
     const saved = savedOf(message);
-    return this.connection.pool.inTransaction(async (client) => {
+    return underClaimLock(this.connection.pool, message.tenantId, async (client) => {
       await assertNotBlocked(client, {
         tenantId: message.tenantId,
         ownerId: message.ownerId,
