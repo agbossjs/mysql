@@ -1,0 +1,181 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # agbossjs/mysql#4: the fault suite on the real clock, every night
+  schedule:
+    - cron: "47 3 * * *"
+
+permissions:
+  contents: read
+
+# every job runs against a MySQL 8.4 service of its own; @agboss/core is the published one the
+# lockfile pins (this repository never builds a commit of the core)
+env:
+  AGBOSS_MYSQL_TEST_URL: mysql://root:pw@127.0.0.1:3306?allowPublicKeyRetrieval=true
+
+jobs:
+  # Changelog fragments (agbossjs/agboss#981): a PR adds changes/<issue>-<slug>.md; only a release PR (branch
+  # release/<version>) edits CHANGELOG.md, where scripts/changelog-assemble.mjs folds the fragments in.
+  changelog-fragments:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+      - run: node scripts/changelog-assemble.mjs --check
+      - name: CHANGELOG.md is edited only by a release PR
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          case "$HEAD_REF" in release/*) echo "release PR: CHANGELOG.md may change"; exit 0 ;; esac
+          if git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" | grep -qx 'CHANGELOG.md'; then
+            echo "::error file=CHANGELOG.md::Do not edit CHANGELOG.md in a PR: add a fragment changes/<issue>-<slug>.md instead (see changes/README.md). Only a release PR (branch release/<version>) edits it."
+            exit 1
+          fi
+
+  check:
+    name: check (MySQL 8.4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: pw
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ppw --silent"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Check (root, format, suppressions, lint, types, knip, API report, docs, the tests)
+        run: npm run check
+
+  # agbossjs/mysql#4 AC1: the core's fault suite on MySQL 8.4 — real pods on one database, killed,
+  # stopped, frozen and cut off it. Always on the real clock (MySQL decides a lease's expiry by its own
+  # SYSDATE(3), so the pods run at its rate, the core's 30 s lease), its scenarios split over three
+  # jobs to fit.
+  faults:
+    name: faults ${{ matrix.shard }}/3 (the fault suite on MySQL 8.4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: pw
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ppw --silent"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      AGBOSS_FAULT_SHARD: ${{ matrix.shard }}/3
+      AGBOSS_FAULT_DUMP_DIR: ${{ github.workspace }}/fault-dumps
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: The fault suite
+        run: npm run test:faults
+
+      - name: The failed scenarios' events and store history
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fault-dumps-${{ matrix.shard }}
+          path: fault-dumps
+          if-no-files-found: ignore
+
+  # agbossjs/agboss#1213 (the core's #533 item 3, #626): mutation testing of the money-path modules,
+  # one job per shard of scripts/mutation-shards.mjs (MUTATION_SHARD), each incremental — its last
+  # run's results cached, keyed by the mutation setup, so a change of the Stryker config or of the
+  # shards runs it cold: every mutant killed or justified where it stands, else red.
+  # mutation-nightly.yml runs every shard cold.
+  mutation:
+    name: mutation ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [fencing, effects-and-calls, money, pauses, store-bound, migrations, erasure, actors]
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: pw
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ppw --silent"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      MUTATION_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      # the CLI's tests run bin/, which imports the built package
+      - name: Build
+        run: npm run build
+
+      - name: Restore the shard's last mutation run
+        uses: actions/cache@v4
+        with:
+          path: reports/stryker-incremental-${{ matrix.shard }}.json
+          key: stryker-${{ matrix.shard }}-${{ hashFiles('stryker.config.mjs', 'scripts/mutation-shards.mjs', 'vitest.mutation.config.ts') }}-${{ github.sha }}
+          restore-keys: stryker-${{ matrix.shard }}-${{ hashFiles('stryker.config.mjs', 'scripts/mutation-shards.mjs', 'vitest.mutation.config.ts') }}-
+
+      - name: Mutation testing of the shard (break below 100 % killed or justified)
+        run: npm run test:mutation
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report-${{ matrix.shard }}
+          path: reports/mutation/

@@ -1,22 +1,24 @@
 # Every tracked top-level entry (scripts/check-root.mjs, agbossjs/agboss#180, #1213). Add one only
 # if it belongs at the root; scripts, logs and notes go elsewhere.
-.gitignore
-.npmrc
-.nvmrc
-.prettierignore
-.prettierrc
-.root-allowlist
+api
 bin
 changes
 CLAUDE.md
 eslint.config.js
 eslint.tests.js
+.github
+.gitignore
 knip.jsonc
 LICENSE
 migrations
+.npmrc
+.nvmrc
 package-lock.json
 package.json
+.prettierignore
+.prettierrc
 README.md
+.root-allowlist
 scripts
 src
 stryker.config.mjs
@@ -25,4 +27,6 @@ tsconfig.base.json
 tsconfig.build.json
 tsconfig.json
 vitest.config.ts
+vitest.faults.config.ts
 vitest.mutation.config.ts
+wiki
