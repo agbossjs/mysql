@@ -49,6 +49,7 @@ export const SHARDS = {
       "tests/stores/steer*.test.ts",
       "tests/erasure/steer-erasure.test.ts",
       "tests/erasure/mark-erased.test.ts",
+      "tests/erasure/scoped-trees.test.ts",
     ],
   },
   // the fenced effect and the outbound call: one effect per key, the business key's lock and
