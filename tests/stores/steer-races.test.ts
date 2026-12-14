@@ -133,9 +133,10 @@ describe("a recording and an erasure opening in flight (the tenant's lock, exclu
 
 describe("raced with no seam", () => {
   it("an erasure of the tree and a recording never leave a directive on it", async () => {
+    // one pool per instance for every round
+    const [one, two] = [marksOn(database, "i-1"), marksOn(database, "i-2")];
     for (let round = 0; round < 15; round += 1) {
       const root = `race-erase-${String(round)}`;
-      const [one, two] = [marksOn(database, "i-1"), marksOn(database, "i-2")];
       const results = await Promise.allSettled([
         one.leases.recordSteer(tree(root), recordingOf("s", "th")),
         two.leases.markErased(tree(root)),
@@ -148,9 +149,10 @@ describe("raced with no seam", () => {
   });
 
   it("of two claims of one directive by two calls, exactly one is first; the other gets none", async () => {
+    // one pool per instance for every round
+    const [one, two] = [marksOn(database, "i-1"), marksOn(database, "i-2")];
     for (let round = 0; round < 15; round += 1) {
       const root = `race-claim-${String(round)}`;
-      const [one, two] = [marksOn(database, "i-1"), marksOn(database, "i-2")];
       await one.leases.recordSteer(tree(root), recordingOf("s", "th"));
       const claims = await Promise.all([
         one.leases.claimSteer(tree(root), "s", "call-a"),
@@ -164,9 +166,10 @@ describe("raced with no seam", () => {
   });
 
   it("a claim and a clear: a cleared directive is gone, whichever came first", async () => {
+    // one pool per instance for every round
+    const [one, two] = [marksOn(database, "i-1"), marksOn(database, "i-2")];
     for (let round = 0; round < 15; round += 1) {
       const root = `race-clear-${String(round)}`;
-      const [one, two] = [marksOn(database, "i-1"), marksOn(database, "i-2")];
       await one.leases.recordSteer(tree(root), recordingOf("s", "th"));
       const [claim, cleared] = await Promise.all([
         one.leases.claimSteer(tree(root), "s", "call-a"),

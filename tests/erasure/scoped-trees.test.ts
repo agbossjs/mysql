@@ -132,6 +132,8 @@ describe("treesOfScope", () => {
     expect([first.next, second.next, third.next]).toEqual(["r-b", "r-d", undefined]);
     expect(exact.items).toHaveLength(3);
     expect(exact).not.toHaveProperty("next");
+    // a page of none: no items and no cursor, though trees remain
+    expect(await leases.treesOfScope(scope.tenant, { limit: 0 })).toEqual({ items: [] });
     expect(fromStart).toMatchObject({
       items: [expect.objectContaining({ rootExecutionId: "r-a" })],
       next: "r-a",

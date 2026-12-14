@@ -169,9 +169,10 @@ describe("recordSteer on the history row", () => {
   });
 
   it("a save and a recording raced: neither the directive nor the save is lost", async () => {
+    // one pool per instance for every round
+    const [one, two] = [historyOn(), historyOn()];
     for (let round = 0; round < 15; round += 1) {
       const id = `h-race-${String(round)}`;
-      const [one, two] = [historyOn(), historyOn()];
       await one.save(running(id));
       await Promise.all([
         one.save(finished(id)),
