@@ -24,20 +24,6 @@ export const MYSQL_FAULT_STORES = fileURLToPath(
   new URL("./mysql.fault-stores.ts", import.meta.url),
 );
 
-/**
- * The scenario's URL as the pods get it: mysql2 3.26 sends every COM_QUERY with the query-attributes
- * prefix (`0x03 0x00 0x01` then the statement) to a server that supports it (8.0.23+), and the core's
- * frame matcher of a COMMIT (`commitBytesOf`, agbossjs/agboss#1594) wants the statement right after
- * `0x03`: it never sees the charge's COMMIT, and scenarios 23 and 23c deliver no fault. Off for the
- * pods until the core's matcher takes the prefix — the store's reading of a lost COMMIT answer is the
- * same either way (tests/connection/commit-answer.test.ts).
- */
-export const podUrlOf = (url: string): string => {
-  const parsed = new URL(url);
-  parsed.searchParams.set("flags", "-CLIENT_QUERY_ATTRIBUTES");
-  return parsed.toString();
-};
-
 /** The fault suite's options on fresh databases of this file's own, on the real clock. */
 export function mysqlFaultTarget(): FaultSuiteOptions {
   const databases: string[] = [];
@@ -65,7 +51,7 @@ export function mysqlFaultTarget(): FaultSuiteOptions {
         const created = urlOnDatabase(serverUrl(), name);
         await migrateMySql({ url: created });
         await onDatabase(created, [FAULT_BUSINESS_ROWS_DDL]);
-        url = podUrlOf(created);
+        url = created;
       },
     },
   };
