@@ -29,6 +29,9 @@ export const SHARDS = {
       "src/stores/mysql-steer-leases.repository.ts",
       "src/stores/steer-fence.ts",
       "src/stores/steer-rules.ts",
+      // the trees a scope reaches and phase 2's mark of a tree (the lease store's): erased once, its free
+      // text (a pause's reason, a pending steer) cleared, its keys filled where the row had none
+      "src/stores/erasure/erasure-trees.ts",
     ],
     tests: [
       CONFORMANCE,
@@ -45,6 +48,7 @@ export const SHARDS = {
       "tests/stores/bound-cancel.test.ts",
       "tests/stores/steer*.test.ts",
       "tests/erasure/steer-erasure.test.ts",
+      "tests/erasure/mark-erased.test.ts",
     ],
   },
   // the fenced effect and the outbound call: one effect per key, the business key's lock and
@@ -120,8 +124,6 @@ export const SHARDS = {
       "src/stores/erasure/erase-by-map.ts",
       "src/stores/erasure/erase-select.ts",
       "src/stores/data-maps/*.ts",
-      // phase 2's mark of a tree: erased once, its free text (a pause's reason, a pending steer) cleared
-      "src/stores/erasure/erasure-trees.ts",
     ],
     tests: [CONFORMANCE, "tests/erasure/*.test.ts"],
   },

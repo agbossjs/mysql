@@ -86,13 +86,8 @@ export async function saveRecord(
   await changesOf(client, SEED, parameters);
   const stored = await lockedRecordOf(client, record.tenantId, record.executionId);
   const kept = Kept.parse(stored ?? {});
-  const merged = {
-    ...record,
-    ...(kept.startedAt === undefined ? {} : { startedAt: kept.startedAt }),
-    ...(kept.feedback === undefined ? {} : { feedback: kept.feedback }),
-    ...(kept.anomalies === undefined ? {} : { anomalies: kept.anomalies }),
-    ...(kept.steers === undefined ? {} : { steers: kept.steers }),
-  };
+  // the fields the stored row has (zod leaves a missing optional field out)
+  const merged = { ...record, ...kept };
   await changesOf(client, WRITE_SAVED, [
     record.threadId,
     record.endedAt === undefined ? null : new Date(record.endedAt).getTime(),

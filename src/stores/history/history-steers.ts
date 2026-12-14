@@ -31,16 +31,15 @@ const StoredSteers = z.array(StoredSteer).optional();
 const isSettled = (entry: ExecutionSteerEntry): boolean =>
   entry.status !== ExecutionSteerStatus.Pending;
 
-/** The fields of a directive's recording: who, for which agent and when — never what settled it. */
-const recordingOf = (entry: ExecutionSteerEntry): Partial<ExecutionSteerEntry> => ({
-  ...(entry.actor === undefined ? {} : { actor: entry.actor }),
-  ...(entry.targetAgent === undefined ? {} : { targetAgent: entry.targetAgent }),
-  ...(entry.createdAt === undefined ? {} : { createdAt: entry.createdAt }),
-});
-
 /** The defined fields of an entry: a write never blanks what another wrote. */
-const definedOf = (entry: ExecutionSteerEntry): Partial<ExecutionSteerEntry> =>
-  Object.fromEntries(Object.entries(entry).filter(([, value]) => value !== undefined));
+const definedOf = (entry: object): Partial<ExecutionSteerEntry> =>
+  Object.fromEntries(
+    Object.entries(entry).filter(([, value]: [string, unknown]) => value !== undefined),
+  );
+
+/** The fields of a directive's recording it has: who, for which agent and when — never what settled it. */
+const recordingOf = (entry: ExecutionSteerEntry): Partial<ExecutionSteerEntry> =>
+  definedOf({ actor: entry.actor, targetAgent: entry.targetAgent, createdAt: entry.createdAt });
 
 /**
  * The directives with `entry` merged by its `steerId`: appended when new; else the recording's

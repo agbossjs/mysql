@@ -6,7 +6,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { MySqlExecutionHistoryRepository } from "../../src/stores/mysql-execution-history.repository.js";
 import { testDatabase } from "../support/database.js";
-import { connectionTo, lockWaitSeen, rawRows } from "../support/history-stores.js";
+import { connectionTo, lockWaitSeen, raw, rawRows } from "../support/history-stores.js";
 import { recordOf } from "../support/history-records.js";
 
 /**
@@ -65,6 +65,42 @@ describe("recordSteer on the history row", () => {
       pending("s-2", "op-2"),
     ]);
     expect(await actorIdsOf("h-1")).toEqual(["op-1", "op-2"]);
+  });
+
+  it("a write's undefined fields never blank what the row holds", async () => {
+    const history = historyOn();
+    await history.save(running("h-undef"));
+    await history.recordSteer(TENANT, "h-undef", pending("s-u", "op-u"));
+
+    // a consumption that names no actor, target or time: the recording's stay
+    await history.recordSteer(TENANT, "h-undef", {
+      ...consumed("s-u"),
+      actor: undefined,
+      targetAgent: undefined,
+      createdAt: undefined,
+    });
+
+    expect((await history.findByTenantIdAndExecutionId(TENANT, "h-undef"))?.steers).toEqual([
+      { ...pending("s-u", "op-u"), ...consumed("s-u") },
+    ]);
+  });
+
+  it("a row whose record cannot be read: StoreError.UnreadableRecord naming the record and its ids", async () => {
+    const history = historyOn();
+    await history.save(running("h-bad"));
+    await raw(
+      database.url(),
+      `UPDATE agboss_execution_history SET record = '{not json' WHERE tenant_id = '${TENANT}' AND execution_id = 'h-bad'`,
+    );
+
+    const refused = await history
+      .recordSteer(TENANT, "h-bad", pending("s"))
+      .catch((e: unknown) => e);
+
+    expect(refused).toMatchObject({ kind: "unreadable-record" });
+    expect(String(refused)).toContain("history record");
+    expect(JSON.stringify(refused)).toContain("h-bad");
+    expect(JSON.stringify(refused)).toContain(TENANT);
   });
 
   it("an unknown execution, or another tenant's: false, no row", async () => {
