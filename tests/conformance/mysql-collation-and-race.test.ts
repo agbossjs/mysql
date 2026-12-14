@@ -1,4 +1,4 @@
-import { InterruptMode, HoldReason } from "@agboss/core";
+import { ExecutionError, HoldReason, InterruptMode } from "@agboss/core";
 import { StoreError } from "@agboss/core/stores";
 import { effectKeyForTesting } from "@agboss/core/testing/contracts";
 import { hours, minutes } from "@agboss/core/units";
@@ -183,10 +183,16 @@ describe("zero lock-order deadlocks (AC2)", () => {
         outcome.status === "rejected" ? [outcome.reason as unknown] : [],
       );
       expect(failures.filter(isLockFailure)).toEqual([]);
-      // every child's write landed or was refused by a fence of the tree — never lost to a lock
-      expect(outcomes.slice(writes.length).filter((o) => o.status === "rejected")).toEqual([]);
+      // the root's side and markErased always land; a mark lands, or — after markErased — is refused
+      // as the erased tree's (agbossjs/agboss#1604), never lost to a lock
+      const [rootDone, pause, hold, cancel, erased, stop] = outcomes.slice(writes.length);
+      expect([rootDone?.status, erased?.status]).toEqual(["fulfilled", "fulfilled"]);
+      for (const mark of [pause, hold, cancel, stop])
+        if (mark?.status === "rejected") expect(mark.reason).toBeInstanceOf(ExecutionError.Erased);
       expect(await deadlocks()).toBe(before);
-      expect((await a.leases.markedOf(tree)).isCancelRequested).toBe(true);
+      expect((await a.leases.markedOf(tree)).isCancelRequested).toBe(
+        cancel?.status === "fulfilled",
+      );
     },
   );
 });

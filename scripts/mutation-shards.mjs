@@ -29,6 +29,8 @@ export const SHARDS = {
       "src/stores/mysql-steer-leases.repository.ts",
       "src/stores/steer-fence.ts",
       "src/stores/steer-rules.ts",
+      // an erased tree's marks refused (agbossjs/agboss#1604)
+      "src/stores/erased-tree.ts",
       // the trees a scope reaches and phase 2's mark of a tree (the lease store's): erased once, its free
       // text (a pause's reason, a pending steer) cleared, its keys filled where the row had none
       "src/stores/erasure/erasure-trees.ts",
@@ -46,8 +48,8 @@ export const SHARDS = {
       "tests/stores/store-time.test.ts",
       "tests/stores/clock-authority.test.ts",
       "tests/stores/bound-cancel.test.ts",
+      "tests/stores/erased-marks.test.ts",
       "tests/stores/steer*.test.ts",
-      "tests/erasure/steer-erasure.test.ts",
       "tests/erasure/mark-erased.test.ts",
       "tests/erasure/scoped-trees.test.ts",
     ],

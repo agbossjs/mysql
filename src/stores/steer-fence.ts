@@ -7,6 +7,7 @@ import type {
 } from "@agboss/core";
 import { z } from "zod";
 import { changesOf, firstRowOf, type Queryable } from "../connection/query.js";
+import { erasedWriteOf } from "./erased-tree.js";
 import { isStartBlocked } from "./erasure/erasure-claim.js";
 import { Flag, jsonOf } from "./rows.js";
 import { appendStatus, lastStatusOf, lockThread } from "./status-log.js";
@@ -130,6 +131,8 @@ export async function clearedSteer(
   steerId: string,
 ): Promise<PendingSteer | undefined> {
   const row = await fenceOf(client, tree, LOCKED_FENCE);
+  // an erased tree's row takes no write but markErased's (agbossjs/agboss#1604)
+  if (row?.is_erased === true) throw erasedWriteOf(tree, "clearSteer");
   const stored = pendingSteerOfText(row?.pending_steer ?? null, tree);
   if (stored?.steerId !== steerId) return undefined;
   await written(client, tree, null);

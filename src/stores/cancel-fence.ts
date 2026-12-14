@@ -11,6 +11,7 @@ import {
 import { z } from "zod";
 import { changesOf, firstRowOf, type Queryable } from "../connection/query.js";
 import { Flag } from "./rows.js";
+import { lockedLiveFence, lockedLiveRow } from "./erased-tree.js";
 import { appendStatus } from "./status-log.js";
 import { STORE_NOW } from "./store-time.js";
 import {
@@ -59,6 +60,9 @@ const AT_EPOCH = "AND hold_epoch = ?";
 const LOCK_HELD_AT = `SELECT cancel_requested_at IS NOT NULL AS is_marked FROM agboss_tree_fences
   ${TREE_WHERE} ${HELD} ${UNLIFTED} ${AT_EPOCH} ${WRITE_LOCK}`;
 
+/** The writer a refusal names. */
+const CANCEL = "requestCancel";
+
 /** What a cancel writes, and the hold epoch it is bound to (agbossjs/agboss#1552), if any. */
 interface CancelWrite {
   readonly now: number | null;
@@ -72,14 +76,17 @@ async function lockedForCancel(client: Queryable, tree: Tree, write: CancelWrite
   const epoch = write.expectedHoldEpoch;
   if (epoch === undefined)
     return MarkedRow.parse(
-      await lockedFence(client, tree, "cancel_requested_at IS NOT NULL AS is_marked", WRITE_LOCK),
+      await lockedLiveFence(client, tree, CANCEL, "cancel_requested_at IS NOT NULL AS is_marked"),
     );
+  // an erased tree refuses first (agbossjs/agboss#1604), its row locked; a bound cancel seeds none
+  await lockedLiveRow(client, tree, CANCEL, "1 AS one");
   const row = await firstRowOf(client, LOCK_HELD_AT, [tree.tenantId, tree.rootExecutionId, epoch]);
   return row === undefined ? undefined : MarkedRow.parse(row);
 }
 
 /**
- * Marks the tree's cancel in the caller's transaction: once — a repeat changes nothing. Bound to a
+ * Marks the tree's cancel in the caller's transaction: once — a repeat changes nothing; an erased
+ * tree refuses it (`ExecutionError.Erased`, agbossjs/agboss#1604), bound or not. Bound to a
  * hold epoch, only while the row holds the tree at it with no lift latched; otherwise `false` and
  * nothing written — no seed, no mark, no history.
  */

@@ -10,9 +10,10 @@ import { z } from "zod";
 import { changesOf, firstRowOf, type Queryable } from "../connection/query.js";
 import { HOLD_COLUMNS, HoldColumns, holdOfRow } from "./framework-hold.js";
 import { Flag } from "./rows.js";
+import { lockedLiveFence, lockedLiveRow } from "./erased-tree.js";
 import { appendStatus } from "./status-log.js";
 import { STORE_NOW } from "./store-time.js";
-import { lockedFence, rootTokenOf, TREE_WHERE, WRITE_LOCK, type Tree } from "./tree-fence.js";
+import { rootTokenOf, TREE_WHERE, type Tree } from "./tree-fence.js";
 
 /**
  * The stop and pause marks of a tree on MySQL (agbossjs/agboss#1341b, #1341c, #1336): columns of the
@@ -48,8 +49,9 @@ const readMarks = async (database: Queryable, tree: Tree): Promise<Marks | undef
 };
 
 /** The tree's marks, its row seeded when there is none and locked for the caller's transaction. */
-const lockedMarks = async (client: Queryable, tree: Tree): Promise<Marks> =>
-  MarksRow.parse(await lockedFence(client, tree, MARK_COLUMNS, WRITE_LOCK));
+/** The tree's marks, its row seeded and locked; `writer` refused on an erased tree (agbossjs/agboss#1604). */
+const lockedMarks = async (client: Queryable, tree: Tree, writer: string): Promise<Marks> =>
+  MarksRow.parse(await lockedLiveFence(client, tree, writer, MARK_COLUMNS));
 
 const pauseOf = (row: Marks): PauseMarks => {
   const hold = holdOfRow(row);
@@ -118,7 +120,7 @@ export async function markStop(
   tree: Tree,
   stop: Write & { readonly mode: InterruptMode },
 ): Promise<void> {
-  const before = (await lockedMarks(client, tree)).stop_mode ?? undefined;
+  const before = (await lockedMarks(client, tree, "requestStop")).stop_mode ?? undefined;
   const isEscalated = before === InterruptMode.AfterStep && stop.mode === InterruptMode.Immediate;
   if (before !== undefined && !isEscalated) return;
   await changesOf(client, STOP, [stop.now, stop.mode, tree.tenantId, tree.rootExecutionId]);
@@ -145,7 +147,7 @@ export async function markPause(
   tree: Tree,
   pause: Write & { readonly request: PauseRequest },
 ): Promise<void> {
-  const wasPaused = (await lockedMarks(client, tree)).is_externally_paused;
+  const wasPaused = (await lockedMarks(client, tree, "requestPause")).is_externally_paused;
   const { reason, mode } = pause.request;
   const isImmediate = mode === InterruptMode.Immediate;
   await changesOf(client, PAUSE, [
@@ -161,11 +163,7 @@ export async function markPause(
 
 /** Lifts the pause in the caller's transaction; the fence stays. */
 export async function liftPause(client: Queryable, tree: Tree, lift: Write): Promise<void> {
-  const row = await firstRowOf(
-    client,
-    `SELECT is_externally_paused FROM agboss_tree_fences ${TREE_WHERE} ${WRITE_LOCK}`,
-    [tree.tenantId, tree.rootExecutionId],
-  );
+  const row = await lockedLiveRow(client, tree, "unpause", "is_externally_paused");
   if (
     row === undefined ||
     !z.object({ is_externally_paused: Flag }).parse(row).is_externally_paused

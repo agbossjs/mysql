@@ -10,9 +10,10 @@ import {
 import { heldCursorOf, heldCursorParsed } from "@agboss/core/stores";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../connection/query.js";
+import { lockedLiveFence, lockedLiveRow } from "./erased-tree.js";
 import { appendStatus } from "./status-log.js";
 import { STORE_NOW } from "./store-time.js";
-import { lockedFence, rootTokenOf, TREE_WHERE, WRITE_LOCK, type Tree } from "./tree-fence.js";
+import { rootTokenOf, TREE_WHERE, WRITE_LOCK, type Tree } from "./tree-fence.js";
 
 /**
  * The framework's hold of a tree on MySQL (agbossjs/agboss#1458, ADR-0040): its own slot on the
@@ -96,8 +97,9 @@ export async function raiseHold(
 ): Promise<FrameworkHold> {
   // seeded and locked first: the write below always meets a row, and two raises act in turn
   const wasHeld =
-    holdOfRow(HoldColumns.parse(await lockedFence(client, tree, HOLD_COLUMNS, WRITE_LOCK))) !==
-    undefined;
+    holdOfRow(
+      HoldColumns.parse(await lockedLiveFence(client, tree, "raiseFrameworkHold", HOLD_COLUMNS)),
+    ) !== undefined;
   await changesOf(client, RAISE, [
     raise.request.heldByBuildId ?? null,
     raise.now,
@@ -120,6 +122,8 @@ export async function latchHoldLift(
   tree: Tree,
   now: number | null,
 ): Promise<FrameworkHold | undefined> {
+  // an erased tree refuses first (agbossjs/agboss#1604), its row locked
+  await lockedLiveRow(client, tree, "latchHoldLift", "1 AS one");
   await changesOf(
     client,
     `UPDATE agboss_tree_fences SET lift_at = COALESCE(lift_at, ${STORE_NOW})
@@ -131,7 +135,8 @@ export async function latchHoldLift(
 
 /** Clears the hold (the epoch and the fence stay) with the history row once; a tree not held is a no-op. */
 export async function clearHold(client: Queryable, tree: Tree, clear: Write): Promise<void> {
-  if ((await readHold(client, tree)) === undefined) return;
+  const row = await lockedLiveRow(client, tree, "clearFrameworkHold", HOLD_COLUMNS);
+  if (row === undefined || holdOfRow(HoldColumns.parse(row)) === undefined) return;
   await changesOf(
     client,
     `UPDATE agboss_tree_fences SET hold_reason = NULL, hold_build = NULL, held_at = NULL, lift_at = NULL
