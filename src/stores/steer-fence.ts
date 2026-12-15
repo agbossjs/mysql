@@ -5,9 +5,9 @@ import type {
   SteerRecorded,
   SteerRecording,
 } from "@agboss/core";
+import { erasedWriteOf } from "@agboss/core/stores";
 import { z } from "zod";
 import { changesOf, firstRowOf, type Queryable } from "../connection/query.js";
-import { erasedWriteOf } from "./erased-tree.js";
 import { isStartBlocked } from "./erasure/erasure-claim.js";
 import { Flag, jsonOf } from "./rows.js";
 import { appendStatus, lastStatusOf, lockThread } from "./status-log.js";

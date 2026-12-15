@@ -88,6 +88,7 @@ import { HoldShift } from '@agboss/core/stores';
 import { IdempotencyRunOutcome } from '@agboss/core';
 import { IdGenerator } from '@agboss/core';
 import type { InterruptMode } from '@agboss/core';
+import { LatestByStepCheckpointSaver } from '@agboss/core/stores';
 import { LedgerEntry } from '@agboss/core';
 import { MeshRequestKey } from '@agboss/core';
 import { MeshRequestRecord } from '@agboss/core';
@@ -276,7 +277,7 @@ export interface MySqlAppliedMigration {
 }
 
 // @public
-export class MySqlCheckpointSaver extends BaseCheckpointSaver {
+export class MySqlCheckpointSaver extends BaseCheckpointSaver implements LatestByStepCheckpointSaver {
     constructor(connection: MySqlConnection);
     static readonly dataMap: DataMap;
     deleteThread(rootExecutionId: string, tenantId?: string): Promise<void>;
