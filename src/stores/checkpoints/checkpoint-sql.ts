@@ -1,4 +1,3 @@
-import { DEFAULT_TENANT_ID } from "@agboss/core/stores";
 import type { ListFilter } from "./checkpoint-keys.js";
 
 /**
@@ -123,26 +122,6 @@ export const writeKeyOf = (
   checkpointId,
   taskId,
   index,
-];
-
-/**
- * The tree's checkpoints and writes, deleted by the root alone or by the thread of that id, in one tenant — the one
- * given, else the one the root was claimed for, else the default one — never by a range or a prefix of thread ids
- * (agbossjs/agboss#1321d): no id can reach another tree's or another tenant's rows.
- */
-const DELETE_TENANT = `tenant_id = COALESCE(?,
-    (SELECT tenant_id FROM agboss_execution_ids WHERE execution_id = ?), '${DEFAULT_TENANT_ID}')`;
-const OF_TREE = `(root_execution_id = ? OR (thread_hash = UNHEX(SHA2(?, 256)) AND thread_id = ?))`;
-export const DELETE_WRITES = `DELETE FROM agboss_checkpoint_writes WHERE ${DELETE_TENANT} AND ${OF_TREE}`;
-export const DELETE_CHECKPOINTS = `DELETE FROM agboss_checkpoints WHERE ${DELETE_TENANT} AND ${OF_TREE}`;
-
-/** The values of a delete: the tenant given (or none), then the root four times over (see above). */
-export const deleteValuesOf = (
-  rootExecutionId: string,
-  tenantId: string | undefined,
-): readonly (string | null)[] => [
-  tenantId ?? null,
-  ...Array.from({ length: 4 }, () => rootExecutionId),
 ];
 
 /** The statement of `list(config, { before })`: always one tenant's rows, then the filters given. */

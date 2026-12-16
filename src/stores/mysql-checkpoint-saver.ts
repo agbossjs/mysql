@@ -13,7 +13,7 @@ import {
   type RunnableConfig,
 } from "@agboss/core/stores";
 import { MySqlConnection } from "../connection/mysql-connection.js";
-import { changesOf, firstRowOf, rowsOf } from "../connection/query.js";
+import { firstRowOf, rowsOf } from "../connection/query.js";
 import { checkTreeNotErased } from "./cancel-fence.js";
 import {
   configOf,
@@ -25,11 +25,9 @@ import {
   treeOf,
   writeIndexOf,
 } from "./checkpoints/checkpoint-keys.js";
+import { deletedTree } from "./checkpoints/checkpoint-delete.js";
 import { checkpointRowOf, tupleOf } from "./checkpoints/checkpoint-rows.js";
 import {
-  DELETE_CHECKPOINTS,
-  DELETE_WRITES,
-  deleteValuesOf,
   GET_BY_ID,
   GET_LATEST,
   GET_LATEST_BY_STEP,
@@ -201,14 +199,12 @@ export class MySqlCheckpointSaver
    * Deletes a tree's checkpoints (agbossjs/agboss#1321d): the thread `rootExecutionId` and every thread whose stored root
    * is it — never a range or a prefix of thread ids, so no id can reach another tree's rows (`<id>x`, `<id>0/child/…`
    * stay), of one tenant: `tenantId`, else the tenant the root was claimed for, else the default one. The pending
-   * writes, then the checkpoints, in one transaction.
+   * writes, then the checkpoints, in one transaction, each row by its key (`checkpoint-delete.ts`).
    */
   async deleteThread(rootExecutionId: string, tenantId?: string): Promise<void> {
-    await this.connection.pool.inTransaction(async (client) => {
-      const values = deleteValuesOf(rootExecutionId, tenantId);
-      await changesOf(client, DELETE_WRITES, values);
-      await changesOf(client, DELETE_CHECKPOINTS, values);
-    });
+    await this.connection.pool.inTransaction((client) =>
+      deletedTree(client, rootExecutionId, tenantId),
+    );
   }
 
   #tupleOf(row: unknown): Promise<CheckpointTuple> {
