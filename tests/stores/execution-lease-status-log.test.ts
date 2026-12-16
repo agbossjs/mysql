@@ -5,6 +5,7 @@ import {
   appendStatus,
   forgottenStatus,
   historyOf,
+  statusForgotten,
 } from "../../src/stores/status-log.js";
 import { testDatabase } from "../support/database.js";
 import { connectionTo, rawRows } from "../support/history-stores.js";
@@ -221,6 +222,30 @@ describe("the thread's lock orders its writers", () => {
       [1, "running"],
       [2, "paused"],
     ]);
+  });
+
+  it("forgetting a thread waits for a writer that holds its lock, and removes the row that writer appended", async () => {
+    const { pool } = connectionTo(database.url(), database.prefix);
+    const thread = other("thread-forgotten");
+    await pool.inTransaction((client) =>
+      appendRecordStatus(client, thread, { status: "running", context: undefined, at: AT }),
+    );
+    let forgotten: Promise<void> | undefined;
+
+    await pool.inTransaction(async (client) => {
+      await appendRecordStatus(client, thread, { status: "paused", context: undefined, at: AT });
+      forgotten = statusForgotten(pool, thread);
+      await waitSeen(database.url(), database.name());
+    });
+    await forgotten;
+
+    // the rows are read under the thread's lock: the one appended meanwhile is read and removed too
+    expect(await stored(thread)).toEqual([]);
+    const locks = await rawRows(
+      database.url(),
+      "SELECT thread_id FROM agboss_thread_locks WHERE thread_id = 'thread-forgotten'",
+    );
+    expect(locks).toEqual([]);
   });
 
   it("racing writers of one thread number its rows one by one, none twice", async () => {

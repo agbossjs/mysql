@@ -36,7 +36,7 @@ import { appendRecord } from "./records/record-writes.js";
 import * as threads from "./records/record-threads.js";
 import { reachedRuns } from "./records/record-reach.js";
 import { deleteIdleThreads, newIdleCursors } from "./records/record-idle.js";
-import { forgottenStatus, historyOf } from "./status-log.js";
+import { historyOf, statusForgotten } from "./status-log.js";
 import type { DataMap } from "@agboss/core";
 import { EXECUTION_RECORD_DATA_MAP } from "./data-maps/record-maps.js";
 import { erasingOn } from "./erasure/erase-by-map.js";
@@ -164,7 +164,7 @@ export class MySqlExecutionRecordRepository extends ExecutionRecordRepository {
     return historyOf(this.connection.pool, { tenantId, threadId });
   }
   forgetStatusHistory(tenantId: string, threadId: string): Promise<void> {
-    return forgottenStatus(this.connection.pool, { tenantId, threadId });
+    return statusForgotten(this.connection.pool, { tenantId, threadId });
   }
   deleteIdleThreads(cutoffs: ReadonlyMap<string, Date>, isEnded: EndedTree): Promise<number> {
     return deleteIdleThreads(this.connection.pool, cutoffs, isEnded, this.#idleCursors);

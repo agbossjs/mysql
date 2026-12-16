@@ -1,0 +1,6 @@
+---
+section: Fixed
+issue: 4
+---
+
+**The direct A2A messages' sweep and the idle threads' sweep lock and remove each row by its whole primary key** (agbossjs/mysql#4), as the pauses' retention does: on MySQL 8.4 a locking read or a `DELETE` by a range, a list of keys or a prefix of a key is answered by whatever plan the optimizer picks — a scan of the table for a list of a hundred keys over a few hundred rows, or for a thread whose rows outnumber the table's estimate (as a rolled back removal leaves it), and a range that locks the row past its end — and waited for a row it did not remove that another session held, failing with `ER_LOCK_WAIT_TIMEOUT` (1205). `MySqlA2ADirectMessageRepository.deleteExpired` read its page of completed messages `FOR UPDATE` by `endpoint = ? AND completed_at < ?` and removed them and their claims by one `(tenant_id, owner_id, message_id) IN (…)` list, the orphaned claims likewise; the idle sweep (`deleteIdleThreads`) removed a thread's pause answers by `root_execution_id IN (…)` and its records, summaries and status history by `tenant_id = ? AND thread_id = ?`. Now the candidates are read without a lock and each is locked and removed by its key, its condition read again on the locked row; `forgetStatusHistory` runs in one transaction under the thread's history lock. Which rows are removed is unchanged. No migration.

@@ -6,6 +6,7 @@ import {
 } from "@agboss/core";
 import { ActorShape, transitionOf, type StatusContext } from "@agboss/core/stores";
 import { z } from "zod";
+import type { MySqlPool } from "../connection/pool.js";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../connection/query.js";
 import { guardedValue } from "./actors/mysql-actors.js";
 import { Instant, jsonOf } from "./rows.js";
@@ -210,11 +211,35 @@ export async function historyOf(
   return rows.map(transitionOfRow);
 }
 
-/** Removes the thread's rows and its lock row (its history's keep-time ran out, or its tree was forgotten). */
+const SeqRow = z.object({ seq: z.number().int() });
+
+/** The thread's rows of the history: read without a lock, under the thread's lock (no writer appends meanwhile). */
+const SEQS_OF =
+  "SELECT seq FROM agboss_thread_status_transitions WHERE tenant_id = ? AND thread_id = ?";
+
+/**
+ * One row of the history and the thread's lock row, each by its whole primary key (agbossjs/agboss#939): a
+ * `DELETE` by the key's prefix (`tenant_id = ? AND thread_id = ?`) is planned as a scan of the table when the
+ * thread's rows outnumber the table's estimate (as a rolled back removal leaves it), and the scan waits for
+ * another thread's row another session holds.
+ */
+const DELETE_TRANSITION =
+  "DELETE FROM agboss_thread_status_transitions WHERE tenant_id = ? AND thread_id = ? AND seq = ?";
+const DELETE_LOCK = "DELETE FROM agboss_thread_locks WHERE tenant_id = ? AND thread_id = ?";
+
+/**
+ * Removes the thread's rows and its lock row (its history's keep-time ran out, or its tree was forgotten), in the
+ * caller's transaction: the thread's lock taken first, as every writer of the history takes it, then each row by
+ * its key.
+ */
 export async function forgottenStatus(database: Queryable, thread: Thread): Promise<void> {
-  for (const table of ["agboss_thread_status_transitions", "agboss_thread_locks"])
-    await changesOf(database, `DELETE FROM ${table} WHERE tenant_id = ? AND thread_id = ?`, [
-      thread.tenantId,
-      thread.threadId,
-    ]);
+  const key = [thread.tenantId, thread.threadId];
+  await lockThread(database, thread);
+  for (const row of await rowsOf(database, SEQS_OF, key))
+    await changesOf(database, DELETE_TRANSITION, [...key, SeqRow.parse(row).seq]);
+  await changesOf(database, DELETE_LOCK, key);
 }
+
+/** `forgottenStatus` in a transaction of its own (the store's `forgetStatusHistory`). */
+export const statusForgotten = (pool: MySqlPool, thread: Thread): Promise<void> =>
+  pool.inTransaction((client) => forgottenStatus(client, thread));
