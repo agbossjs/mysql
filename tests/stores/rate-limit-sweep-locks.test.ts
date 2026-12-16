@@ -4,8 +4,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { MySqlRateLimitRepository } from "../../src/stores/mysql-rate-limit.repository.js";
 import { testDatabase, truncateAll } from "../support/database.js";
 import { connectionTo, rowsOn } from "./pause-fixtures.js";
-import { blockedBefore, finish, openTransaction, type Holder } from "./pause-locks.js";
+import { finish, openTransaction, type Holder } from "./pause-locks.js";
 import { impatientConnection } from "./impatient-pool.js";
+import { lockWaitSeen } from "../support/history-stores.js";
 
 /**
  * A key's sweeps (`acquire`'s of its expired slots, `addToWindow`'s of the buckets that left its
@@ -116,10 +117,10 @@ describe("a key's sweep of its expired slots", () => {
     const store = new MySqlRateLimitRepository(connectionTo(database.url()), clock, application);
 
     const acquired = store.acquire("k", 1000, ms(500));
-    const waited = await blockedBefore(database.url(), holder.id, acquired);
+    // the sweep waits for the row (a wait on this file's own database), then the holder commits
+    await lockWaitSeen(database.url());
     await finish(holder, "COMMIT");
 
-    expect(waited).toBe(true);
     expect(await acquired).toBeDefined();
     expect(await slotIdsOf("k")).toEqual(["k-e-0001"]);
   });
