@@ -111,13 +111,10 @@ async function lockedCandidates(
       [cutoff],
     ),
   );
-  const chunks: z.infer<typeof KeysOf>[] = [];
-  for (let from = 0; from < candidates.length; from += CHUNK) {
-    const chunk = candidates.slice(from, from + CHUNK);
-    for (const key of chunk) await rowsOf(database, LOCK_ONE, [key.tenant_id, key.pause_id]);
-    chunks.push(chunk);
-  }
-  return chunks;
+  for (const key of candidates) await rowsOf(database, LOCK_ONE, [key.tenant_id, key.pause_id]);
+  return Array.from({ length: Math.ceil(candidates.length / CHUNK) }, (_unused, index) =>
+    candidates.slice(index * CHUNK, (index + 1) * CHUNK),
+  );
 }
 
 /**
