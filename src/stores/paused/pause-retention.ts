@@ -22,12 +22,22 @@ const OF_PAUSE_MAILBOXES = "AND n.tenant_id = p.tenant_id AND n.pause_id = p.pau
 const CANDIDATE_LOCK = "FOR UPDATE";
 
 /**
- * The index the candidates' lock reads by, forced: a locking read locks every row it scans, and the optimizer
- * answers a short list of keys over a small table with a scan of a secondary index — locking (and waiting for)
- * pauses that are not candidates. By the primary key the list is read as the point ranges it is, as the PostgreSQL
- * statement locks only what its `WHERE` selects.
+ * One candidate's row lock, by its whole primary key (agbossjs/agboss#939): a locking read locks (and waits for)
+ * every row it scans, and a list of keys is answered by whatever plan the optimizer picks — a scan of the primary
+ * key for a list of a hundred keys or more over a table of a few hundred rows, whatever index is forced, waiting
+ * for a pending pause another session holds. An equality on the whole primary key is one row, whatever the plan or
+ * the table's size: the lock never reaches a pause that is not a candidate, as the PostgreSQL statement locks only
+ * what its `WHERE` selects. Retention is background work: one statement per candidate, in its transaction.
  */
-const BY_KEY = "FORCE INDEX (PRIMARY)";
+const LOCK_ONE = `SELECT p.tenant_id FROM agboss_pauses p WHERE p.tenant_id = ? AND p.pause_id = ? ${CANDIDATE_LOCK}`;
+
+/**
+ * A removed pause by its whole primary key, its mailboxes by the key's prefix (`tenant_id`, `pause_id`): a `DELETE`
+ * locks what it scans as a locking read does, and a list of keys was answered by a scan of the whole table, waiting
+ * for a pause another session holds.
+ */
+const DELETE_PAUSE = "DELETE FROM agboss_pauses WHERE tenant_id = ? AND pause_id = ?";
+const DELETE_MAILBOXES = "DELETE FROM agboss_pause_notices WHERE tenant_id = ? AND pause_id = ?";
 
 /**
  * What the retention removes: closed, resolved before `?` (a pause never resolved has no
@@ -41,7 +51,7 @@ const REMOVABLE = `p.resolved_at < ? ${CLOSED}
 
 const KeysOf = z.array(z.object({ tenant_id: z.string(), pause_id: z.string() }));
 
-/** How many keys one statement of the removal names. */
+/** How many keys one decision of the removal names. */
 const CHUNK = 200;
 
 /** The keys as one `(tenant_id, pause_id) IN (…)` list and its values. */
@@ -86,8 +96,9 @@ async function removableAmong(
 }
 
 /**
- * The candidates of the removal read as keys, then row-locked chunk by chunk (`BY_KEY`) before anything is decided
+ * The candidates of the removal read as keys, then row-locked one by one (`LOCK_ONE`) before anything is decided
  * on them: a notice written to one meanwhile finishes first, and what is read after the lock is what is true.
+ * They are decided on by chunks.
  */
 async function lockedCandidates(
   database: Queryable,
@@ -103,12 +114,7 @@ async function lockedCandidates(
   const chunks: z.infer<typeof KeysOf>[] = [];
   for (let from = 0; from < candidates.length; from += CHUNK) {
     const chunk = candidates.slice(from, from + CHUNK);
-    const list = inKeys(chunk);
-    await rowsOf(
-      database,
-      `SELECT p.tenant_id FROM agboss_pauses p ${BY_KEY} WHERE ${list.sql} ${CANDIDATE_LOCK}`,
-      list.values,
-    );
+    for (const key of chunk) await rowsOf(database, LOCK_ONE, [key.tenant_id, key.pause_id]);
     chunks.push(chunk);
   }
   return chunks;
@@ -123,11 +129,10 @@ export async function deleteClosedBefore(pool: MySqlPool, cutoff: Date): Promise
   assertInstants("pause scan", { cutoff });
   await pool.inLongTransaction(async (database) => {
     for (const chunk of await lockedCandidates(database, cutoff.getTime())) {
-      const removed = await removableAmong(database, cutoff.getTime(), chunk);
-      if (removed.length === 0) continue;
-      const list = inKeys(removed);
-      await changesOf(database, `DELETE FROM agboss_pauses WHERE ${list.sql}`, list.values);
-      await changesOf(database, `DELETE FROM agboss_pause_notices WHERE ${list.sql}`, list.values);
+      for (const key of await removableAmong(database, cutoff.getTime(), chunk)) {
+        await changesOf(database, DELETE_PAUSE, [key.tenant_id, key.pause_id]);
+        await changesOf(database, DELETE_MAILBOXES, [key.tenant_id, key.pause_id]);
+      }
     }
   });
 }
