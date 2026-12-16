@@ -16,7 +16,7 @@ const { Tenant, Owner, Thread, Root, Execution } = DataKey;
 beforeAll(async () => {
   await raw(
     database.url(),
-    `CREATE TABLE t_rows (tenant_id VARCHAR(64), owner_id VARCHAR(64), thread_id VARCHAR(64), root_id VARCHAR(64),
+    `CREATE TABLE t_rows (seq BIGINT AUTO_INCREMENT PRIMARY KEY, tenant_id VARCHAR(64), owner_id VARCHAR(64), thread_id VARCHAR(64), root_id VARCHAR(64),
        exec_id VARCHAR(64), note TEXT NULL, other TEXT NULL, label VARCHAR(64) NULL, erased TINYINT(1) NOT NULL DEFAULT 0)`,
     `INSERT INTO agboss_tree_fences (tenant_id, root_execution_id, owner_id, thread_id) VALUES
        ('a', 'r1', 'ann', 'th-1'), ('a', 'r2', 'ann', NULL), ('a', 'r3', 'bob', 'th-3'), ('a', 'r4', NULL, 'th-1'),
