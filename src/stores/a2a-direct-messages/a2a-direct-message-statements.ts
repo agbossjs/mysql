@@ -8,7 +8,7 @@ import {
   type A2AMessageRecord,
   type NewA2ADirectMessage,
 } from "@agboss/core/stores";
-import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
+import { changesOf, firstRowOf, type Queryable } from "../../connection/query.js";
 import {
   MESSAGE_COLUMNS,
   MESSAGE_KEY,
@@ -119,49 +119,4 @@ export async function savedDirectOnce(
   return winner === undefined
     ? undefined
     : { status: A2ADirectMessageSaveStatus.Kept, message: winner };
-}
-
-/** Keys as `(tenant_id, owner_id, message_id) IN ((?, ?, ?), …)` and their parameters. */
-export function inKeys(keys: readonly (readonly [string, string, string])[]): {
-  readonly sql: string;
-  readonly values: string[];
-} {
-  return {
-    sql: `(tenant_id, owner_id, message_id) IN (${keys.map(() => "(?, ?, ?)").join(", ")})`,
-    values: keys.flat(),
-  };
-}
-
-/** The claims left by messages no longer kept (`d` the message row of a claim). */
-const NO_ROW = `NOT EXISTS (SELECT 1 FROM agboss_a2a_direct_messages d WHERE d.tenant_id = agboss_a2a_messages.tenant_id
-  AND d.owner_id = agboss_a2a_messages.owner_id AND d.message_id = agboss_a2a_messages.message_id)`;
-
-/** Whose claims `freedClaims` frees: of the endpoint, made before the cutoff, with no row. */
-const ORPHAN = `task_id = ? AND saved_at < ? AND endpoint = ? AND ${NO_ROW}`;
-
-/**
- * Frees at most `limit` ids the direct messages claimed before `cutoff` whose row is gone (a
- * failed attempt's), oldest first, in the sweep's transaction (bounded work): the claims locked
- * `FOR UPDATE` first — a `saveIfAbsent` holding one is waited for — then deleted by a second
- * statement, whose read sees every row those saves kept.
- */
-export async function freedClaims(
-  database: Queryable,
-  endpoint: string,
-  cutoff: Date,
-  limit: number,
-): Promise<void> {
-  const at = [DIRECT_MESSAGE_CLAIM, cutoff.getTime(), endpoint];
-  const locked = await rowsOf(
-    database,
-    `SELECT ${MESSAGE_COLUMNS} FROM agboss_a2a_messages WHERE ${ORPHAN}
-     ORDER BY saved_at, tenant_id, owner_id, message_id LIMIT ? FOR UPDATE`,
-    [...at, limit],
-  );
-  if (locked.length === 0) return;
-  const keys = inKeys(locked.map(messageOf).map(messageKeyOf));
-  await changesOf(database, `DELETE FROM agboss_a2a_messages WHERE ${keys.sql} AND ${ORPHAN}`, [
-    ...keys.values,
-    ...at,
-  ]);
 }

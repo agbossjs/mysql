@@ -5,8 +5,7 @@ import { deleteClosedBefore } from "../../src/stores/paused/pause-retention.js";
 import { MID, RECIPIENTS, connectionTo, instanceOn, pauseOf, rowsOn } from "./pause-fixtures.js";
 import { blockedBefore, finish, openTransaction } from "./pause-locks.js";
 import { recordingPool, rowsAnswer, type Sent } from "./pause-recording.js";
-import type { MySqlPool } from "../../src/connection/pool.js";
-import type { Session } from "../../src/connection/session.js";
+import { impatient } from "./impatient-pool.js";
 
 /**
  * The retention's removal locks its candidates by chunks (agbossjs/agboss#939, I11): a long list is
@@ -94,25 +93,6 @@ async function seeded(
      FROM n`,
     [count - 1, prefix, prefix, status, resolvedAt],
   );
-}
-
-/**
- * `pool` whose retention transaction waits one second at most for a row lock (set on its session, in the
- * test): a lock wait the retention must not have fails it at once with ER_LOCK_WAIT_TIMEOUT (1205).
- */
-function impatient(pool: MySqlPool): MySqlPool {
-  return new Proxy(pool, {
-    get(target, property) {
-      if (property === "inLongTransaction")
-        return <T>(work: (session: Session) => Promise<T>): Promise<T> =>
-          target.inLongTransaction(async (session) => {
-            await session.run("SET SESSION innodb_lock_wait_timeout = 1");
-            return work(session);
-          });
-      const value: unknown = Reflect.get(target, property, target);
-      return typeof value === "function" ? (value.bind(target) as unknown) : value;
-    },
-  });
 }
 
 describe("the retention's lock over a full chunk", () => {
