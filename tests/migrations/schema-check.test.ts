@@ -185,13 +185,13 @@ describe("MySqlConnection.onInit: the schema", () => {
 });
 
 describe("checkSchema: an older schema and the lock", () => {
-  const FILES = migrationsIn(migrationsFolder(LATER));
+  const files = () => migrationsIn(migrationsFolder(LATER));
 
-  /** The check against `FILES` on a session of the test's own. */
+  /** The check against `files()` on a session of the test's own. */
   async function checked(url: string, schemaSetup: SchemaSetup): Promise<void> {
     const session = await MigrationSession.open(url, "");
     try {
-      await checkSchema({ url, tablePrefix: "", database: session, schemaSetup, files: FILES });
+      await checkSchema({ url, tablePrefix: "", database: session, schemaSetup, files: files() });
     } finally {
       await session.end();
     }
@@ -229,7 +229,7 @@ describe("checkSchema: an older schema and the lock", () => {
 
   it("a begun row below an applied one (a history edited by hand) is incomplete, never current", async () => {
     const url = await freshDatabase();
-    await migrateWith({ url }, FILES);
+    await migrateWith({ url }, files());
     await onDatabase(url, ["UPDATE agboss_migrations SET status = 'applying' WHERE version = 1"]);
 
     const failure = await rejectionOf(checked(url, SchemaSetup.Check));

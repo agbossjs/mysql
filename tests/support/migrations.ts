@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import mysql from "mysql2/promise";
 import { afterAll } from "vitest";
-import { migrationsIn, PACKAGE_MIGRATIONS } from "../../src/migrations/files.js";
+import { PACKAGE_MIGRATIONS } from "../../src/migrations/files.js";
 import { onDatabase, serverUrl, urlOnDatabase } from "./database.js";
 
 /**
@@ -13,8 +13,15 @@ import { onDatabase, serverUrl, urlOnDatabase } from "./database.js";
  * all removed after the file.
  */
 
-/** The package's migrations, in order (0.1.3: the baseline and 0002), and the newest one's version. */
-export const PACKAGE_FILES = migrationsIn();
+/**
+ * The package's migrations, in order (0.1.3: the baseline and 0002), and the newest one's version — written out, not
+ * read by `migrationsIn` (the code under test): a broken reader then fails inside a test (files.test.ts holds
+ * `migrationsIn()` to the same list), never while a migration test file loads.
+ */
+const PACKAGE_FILES: readonly { readonly version: number; readonly name: string }[] = [
+  { version: 1, name: "baseline_0_1_3" },
+  { version: 2, name: "0_1_3_steer_fence" },
+];
 export const NEWEST = PACKAGE_FILES.length;
 
 /** The version of the `n`-th migration a test writes after the package's (1: the next one). */

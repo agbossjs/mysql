@@ -26,12 +26,13 @@ import {
  * `SYSDATE(3)`); a start with `SchemaSetup.MigrateOnStart` waits for the leases to lapse first.
  */
 
-/** A later release's migration (after the package's, a test's own file). */
-const FILES = migrationsIn(
-  migrationsFolder({
-    [laterFile("next_for_1104")]: "CREATE TABLE IF NOT EXISTS agboss_next_for_1104 (id INT);\n",
-  }),
-);
+/** The package's migrations and a later release's (after the package's, a test's own file); read in a test. */
+const files = () =>
+  migrationsIn(
+    migrationsFolder({
+      [laterFile("next_for_1104")]: "CREATE TABLE IF NOT EXISTS agboss_next_for_1104 (id INT);\n",
+    }),
+  );
 const NEWEST_ROW = laterRow("next_for_1104");
 
 /** A database the package migrated: a release before the one that adds the test's migration. */
@@ -48,7 +49,7 @@ describe("#1104: a run refuses while an execution lease is live", () => {
     await leaseOf(url, { root: "run-2", holder: "pod-b" });
     await leaseOf(url, { root: "run-3", holder: "pod-a" });
 
-    const error = await rejectionOf(migrateWith({ url }, FILES));
+    const error = await rejectionOf(migrateWith({ url }, files()));
 
     expect(error).toBeInstanceOf(MySqlLiveLeasesError);
     expect(error).toMatchObject({
@@ -67,7 +68,7 @@ describe("#1104: a run refuses while an execution lease is live", () => {
     for (let at = 0; at < 8; at += 1)
       await leaseOf(url, { root: `run-${String(at)}`, holder: `pod-${String(at)}` });
 
-    const error = await rejectionOf(migrateWith({ url }, FILES));
+    const error = await rejectionOf(migrateWith({ url }, files()));
 
     expect(error).toMatchObject({ count: 8 });
     expect(String(error)).toContain("and others");
@@ -81,7 +82,7 @@ describe("#1104: a run refuses while an execution lease is live", () => {
     await leaseOf(url, { root: "superseded", holder: "pod-a", superseded: true });
     await leaseOf(url, { root: "expired", holder: "pod-a", expiresInMs: -1_000 });
 
-    const report = await migrateWith({ url }, FILES);
+    const report = await migrateWith({ url }, files());
 
     expect(report.applied.map((migration) => migration.version)).toEqual([laterVersion()]);
   });
@@ -92,7 +93,7 @@ describe("#1104: a run refuses while an execution lease is live", () => {
       await leaseOf(url, { root: "run", holder: "pod-a", ...state });
       await leaseOf(url, { root: "live", holder: "pod-live" });
 
-      const error = await rejectionOf(migrateWith({ url }, FILES));
+      const error = await rejectionOf(migrateWith({ url }, files()));
 
       expect(error).toMatchObject({ count: 1, holders: ["pod-live"] });
     }
@@ -102,7 +103,7 @@ describe("#1104: a run refuses while an execution lease is live", () => {
     const url = await atBaseline();
     await leaseOf(url, { root: "run-1", holder: "pod-a" });
 
-    const report = await migrateWith({ url, allowLiveLeases: true }, FILES);
+    const report = await migrateWith({ url, allowLiveLeases: true }, files());
 
     expect(report.applied.map((migration) => migration.version)).toEqual([laterVersion()]);
   });
@@ -124,8 +125,8 @@ describe("#1104: a run refuses while an execution lease is live", () => {
     await migrateMySql({ url, tablePrefix: "b_" });
     await leaseOf(url, { root: "run-1", holder: "pod-b", prefix: "b_" });
 
-    expect((await migrateWith({ url, tablePrefix: "a_" }, FILES)).applied).toHaveLength(1);
-    await expect(migrateWith({ url, tablePrefix: "b_" }, FILES)).rejects.toBeInstanceOf(
+    expect((await migrateWith({ url, tablePrefix: "a_" }, files())).applied).toHaveLength(1);
+    await expect(migrateWith({ url, tablePrefix: "b_" }, files())).rejects.toBeInstanceOf(
       MySqlLiveLeasesError,
     );
   });
@@ -134,7 +135,7 @@ describe("#1104: a run refuses while an execution lease is live", () => {
 describe("#1104: a start that migrates and the live leases", () => {
   const SHORT = { maxMs: 600, pollMs: 100, capMs: 600 };
 
-  /** A start with `SchemaSetup.MigrateOnStart` against `FILES`. */
+  /** A start with `SchemaSetup.MigrateOnStart` against `files()`. */
   async function startOf(url: string, extra: object = {}): Promise<void> {
     const session = await MigrationSession.open(url, "");
     try {
@@ -143,7 +144,7 @@ describe("#1104: a start that migrates and the live leases", () => {
         tablePrefix: "",
         database: session,
         schemaSetup: SchemaSetup.MigrateOnStart,
-        files: FILES,
+        files: files(),
         leaseWait: SHORT,
         ...extra,
       });
