@@ -74,6 +74,8 @@ export const SHARDS = {
       "tests/stores/outbound-call*.test.ts",
       "tests/stores/effects-guards.test.ts",
       "tests/stores/ambient-transaction.test.ts",
+      // the retention's locks: each row by its key, a business key's lock row unless a writer holds it
+      "tests/stores/fenced-effect-retention-locks.test.ts",
     ],
   },
   // money: the cost ledger
