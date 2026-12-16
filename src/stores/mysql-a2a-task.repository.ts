@@ -22,10 +22,10 @@ import {
   insertedTask,
   messageAt,
   savedOrKept,
-  sweptOrphanMessagesBefore,
   taskAt,
   taskFieldsOf,
 } from "./a2a-tasks/a2a-task-statements.js";
+import { removedTasks, sweptOrphanMessagesBefore } from "./a2a-tasks/a2a-task-sweep.js";
 import { jsonOf } from "./rows.js";
 import type { DataMap } from "@agboss/core";
 import { A2A_TASK_DATA_MAP } from "./data-maps/service-maps.js";
@@ -57,7 +57,8 @@ const NOT_TERMINAL = `AND state NOT IN ${TERMINAL_LIST}`;
  *   count by one, as the next page would show it.
  * - `deleteExpired` removes a finished task's messages and the task, then every message whose task
  *   is gone and whose `saved_at` is before the cutoff (agbossjs/agboss#960: a follow-up saved while
- *   its task was removed), in one transaction, the cutoff the `Clock`'s.
+ *   its task was removed), in one transaction, the cutoff the `Clock`'s; every lock and removal by one
+ *   row's whole key, so the sweep never waits for a row it does not remove (`a2a-task-sweep.ts`).
  *
  * Listed in `@Application({ providers })` with a `MySqlDriver` database.
  */
@@ -187,18 +188,10 @@ export class MySqlA2ATaskRepository extends A2ATaskRepository {
    * never one. How many tasks went.
    */
   async deleteExpired(cutoffsByEndpoint: ReadonlyMap<string, Date>): Promise<number> {
-    const gone = `t.endpoint = ? AND t.state IN ${TERMINAL_LIST} AND t.status_at < ?`;
     return this.connection.pool.inLongTransaction(async (client) => {
       let removed = 0;
       for (const [endpoint, cutoff] of cutoffsByEndpoint) {
-        const at = [endpoint, ...TERMINAL_STATES, cutoff.getTime()];
-        await changesOf(
-          client,
-          `DELETE m FROM agboss_a2a_messages m JOIN agboss_a2a_tasks t
-             ON t.tenant_id = m.tenant_id AND t.task_id = m.task_id WHERE ${gone}`,
-          at,
-        );
-        removed += await changesOf(client, `DELETE t FROM agboss_a2a_tasks t WHERE ${gone}`, at);
+        removed += await removedTasks(client, endpoint, cutoff);
         await sweptOrphanMessagesBefore(client, endpoint, cutoff);
       }
       return removed;

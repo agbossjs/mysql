@@ -1,5 +1,4 @@
 import {
-  DIRECT_MESSAGE_CLAIM,
   type A2AMessageKey,
   type A2AMessageRecord,
   type A2ATaskKey,
@@ -136,25 +135,4 @@ export async function savedOrKept(
     if (kept !== undefined) return kept;
   }
   throw new Error("an A2A message's row conflicted, then was gone, twice: nothing is saved");
-}
-
-/**
- * Removes the messages whose task is gone and whose `saved_at` is before `cutoff` (agbossjs/agboss#960):
- * a follow-up saved while the sweep removed its task, which no task's sweep would find. A message
- * and its task are saved in one transaction, so a message without a task is never a new task's. A direct message's claim has no task by design
- * (agbossjs/agboss#860): never an orphan.
- */
-export async function sweptOrphanMessagesBefore(
-  database: Queryable,
-  endpoint: string,
-  cutoff: Date,
-): Promise<number> {
-  return changesOf(
-    database,
-    `DELETE FROM agboss_a2a_messages WHERE endpoint = ? AND saved_at < ? AND task_id <> ?
-       AND NOT EXISTS (SELECT 1 FROM agboss_a2a_tasks t
-         WHERE t.tenant_id = agboss_a2a_messages.tenant_id
-           AND t.task_id = agboss_a2a_messages.task_id)`,
-    [endpoint, cutoff.getTime(), DIRECT_MESSAGE_CLAIM],
-  );
 }
