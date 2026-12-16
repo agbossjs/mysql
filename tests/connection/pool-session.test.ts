@@ -1,4 +1,5 @@
 import { StoreError } from "@agboss/core/stores";
+import mysql from "mysql2/promise";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   MySqlConnection,
@@ -274,6 +275,22 @@ describe("a transaction's timeout and its rollback", () => {
   });
 });
 
+/** The server's id of a raw connection's session. */
+async function rawIdOf(connection: mysql.Connection): Promise<number> {
+  const [rows] = await connection.query("SELECT CONNECTION_ID() AS id");
+  return Number((rows as { id: unknown }[])[0]?.id);
+}
+
+/** Whether a statement waits now for a row lock the session `holder` holds. */
+async function isWaitedOn(holder: number): Promise<boolean> {
+  const [rows] = (await onDatabase(database.url(), [
+    `SELECT COUNT(*) AS waiting FROM performance_schema.data_lock_waits w
+     JOIN performance_schema.threads t ON t.THREAD_ID = w.BLOCKING_THREAD_ID
+     WHERE t.PROCESSLIST_ID = ${String(holder)}`,
+  ])) as [{ waiting: unknown }[]];
+  return Number(rows[0]?.waiting) > 0;
+}
+
 describe("the pool's end", () => {
   it("waits for every connection to close: none is on the server when it resolves", async () => {
     const url = await freshDatabase();
@@ -289,6 +306,36 @@ describe("the pool's end", () => {
     ])) as [{ n: number }[]];
     expect(rows[0]?.n).toBe(0);
   });
+
+  it.each(["main", "side"] as const)(
+    "waits for the %s pool's statement in flight: it resolves only after that statement's connection ends",
+    async (which) => {
+      const connection = new MySqlConnection({ url: database.url(), poolSize: 1 });
+      const holder = await mysql.createConnection({ uri: database.url() });
+      await holder.query("START TRANSACTION");
+      await holder.query("SELECT v FROM t WHERE id = 1 FOR UPDATE");
+      const holderId = await rawIdOf(holder);
+      const pool = which === "main" ? connection.pool : connection.pool.seeder;
+      const blocked = pool.run("UPDATE t SET v = v WHERE id = 1");
+      while (!(await isWaitedOn(holderId))) {
+        // the statement is not at the lock yet: ask the server again
+      }
+      const state = { isEnded: false };
+      const ending = connection.onDestroy().then(() => {
+        state.isEnded = true;
+      });
+      // a round trip to the server: an end that did not wait for the pool has resolved by now
+      const isStillWaited = await isWaitedOn(holderId);
+      const isEndedEarly = state.isEnded;
+      await holder.query("ROLLBACK");
+      await holder.end();
+      await Promise.all([blocked, ending]);
+
+      expect(isStillWaited).toBe(true);
+      expect(isEndedEarly).toBe(false);
+      expect(state.isEnded).toBe(true);
+    },
+  );
 
   it("an idle connection the server ended (the idle bound) leaves the pool quietly; the next statement opens another", async () => {
     const connection = open({ idleInTransactionTimeout: 1000 });
