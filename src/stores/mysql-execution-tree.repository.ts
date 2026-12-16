@@ -42,7 +42,7 @@ const INSERT_KEY = `INSERT INTO agboss_execution_tree_keys (tenant_id, root_exec
  * A tree's keys, read without a lock, and one key deleted by the whole primary key (agbossjs/mysql#4): a `DELETE` by
  * `tenant_id = ? AND root_execution_id = ?` locks (and waits for) every row it scans, and it is planned as a scan of
  * the table when the tree's keys outnumber the table's estimate (as a removal that rolled back leaves it): another
- * tree's key another session held was waited for.
+ * tree's key another session held was waited for. `deleteAllInTree` reads the keys, then deletes each, in one transaction.
  */
 const KEYS_OF =
   "SELECT tree_key FROM agboss_execution_tree_keys WHERE tenant_id = ? AND root_execution_id = ?";
@@ -111,7 +111,6 @@ export class MySqlExecutionTreeRepository extends ExecutionTreeRepository {
     return TreeValue.parse(valueOfJson("execution tree key", text, { key, ...tree }));
   }
 
-  /** The tree's keys read without a lock, then each deleted by its whole primary key, in one transaction. */
   deleteAllInTree(tree: ExecutionTree): Promise<void> {
     const of = [tree.tenantId, tree.rootExecutionId];
     return this.connection.pool.inTransaction(async (client) => {
