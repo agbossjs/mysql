@@ -17,7 +17,7 @@ import { changesOf, rowsOf, type Parameters } from "../connection/query.js";
 import { historyRecordOf } from "./history/history-rows.js";
 import { searchStatementOf } from "./history/history-search.js";
 import { recordedHistorySteer } from "./history/history-steers.js";
-import { DELETE_EXPIRED, DELETE_RUNNING, seedParametersOf } from "./history/history-statements.js";
+import { DELETE_RUNNING, removedExpired, seedParametersOf } from "./history/history-statements.js";
 import {
   appendFeedbackTo,
   compactBatch,
@@ -163,10 +163,14 @@ export class MySqlExecutionHistoryRepository extends ExecutionHistoryRepository 
         };
   }
 
-  /** Removes the ended records that ended before `cutoff`; how many went (a running row has no end). */
+  /**
+   * Removes the ended records that ended before `cutoff`; how many went (a running row has no end). One
+   * transaction; each candidate removed by its whole primary key, so the sweep never waits for a record it
+   * does not remove (`removedExpired`).
+   */
   deleteExpired(cutoff: Date): Promise<number> {
     return this.connection.pool.inLongTransaction((client) =>
-      changesOf(client, DELETE_EXPIRED, [cutoff.getTime()]),
+      removedExpired(client, cutoff.getTime()),
     );
   }
 
