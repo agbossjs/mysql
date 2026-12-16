@@ -16,8 +16,8 @@ import { rewrittenMailbox } from "./anonymise-mailbox.js";
  * holds a lock for its length. A batch's keys are read without a lock; each row is then locked by its whole key while it
  * still names the id (agbossjs/mysql#4), read, its columns mapped by their shapes (the core's walkers: only
  * `actor` and `assignees`, never a payload), written back with the columns mirrored from them and its `actor_ids` made
- * again. The same semantics as the core's SQLite store: the rewrite is recorded first, the raw id is drained until
- * nothing names it, and when the organisation is asked for, the pseudonym goes once through.
+ * again. The same semantics as the core's SQLite store: the rewrite is recorded first, then the raw id goes once
+ * through by key, which leaves nothing naming it, and when the organisation is asked for, the pseudonym goes so too.
  */
 
 /** How many rows one transaction rewrites. */
@@ -32,7 +32,12 @@ export const BY_ACTOR = "FORCE INDEX (idx_actor_ids)";
 /** The row lock of a batch's row: a constant of its own, so the mutation shard drops it. */
 const ROW_LOCK = "FOR UPDATE";
 
-/** What a pass looks for: the actor's raw id (drained: the rows leave the index) or its pseudonym (once through, by key). */
+/**
+ * What a pass looks for: the actor's raw id (drained: its rows are counted) or its pseudonym (once through). Both go
+ * through the index once, by key: no row comes to name the raw id once its rewrite is recorded (every write that read
+ * the rewrites before has ended, every later one reads it), so the rows that name it only ever go, and one pass by key
+ * finds each of them; a batch that rewrote none never makes the pass read the same keys again.
+ */
 interface Pass {
   readonly id: string;
   readonly isDrain: boolean;
@@ -155,7 +160,7 @@ export async function anonymisedBatch(
   return { read, rewritten };
 }
 
-/** The passes of a request: the raw id, drained; then — when the organisation is asked for — the pseudonym, once through. */
+/** The passes of a request: the raw id, counted; then — when the organisation is asked for — the pseudonym, not counted. */
 const passesOf = (request: ActorAnonymisation): readonly Pass[] => {
   const raw = { id: request.actorId, isDrain: true };
   return request.rewrite.anonymiseOrgId
@@ -177,8 +182,8 @@ async function anonymisedPass(
       anonymisedBatch(client, table, request, pass, after),
     );
     count += batch.rewritten;
-    // the raw id's rows leave the index as they are rewritten: the next batch starts over; the pseudonym's stay: by key
-    after = pass.isDrain ? undefined : batch.read[batch.read.length - 1];
+    // by key, both passes: the next batch reads past the last key read, so a pass ends whatever its batches rewrote
+    after = batch.read[batch.read.length - 1];
     if (batch.read.length < ANONYMISE_BATCH) return count;
   }
 }
