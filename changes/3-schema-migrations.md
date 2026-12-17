@@ -1,6 +1,0 @@
----
-section: Added
-issue: 3
----
-
-**Schema migrations and the start-up schema check** (agbossjs/mysql#3): `migrateMySql({ url, tablePrefix?, allowLiveLeases? })`, the command `MYSQL_URL=… npx agboss-mysql migrate [--table-prefix <p>] [--allow-live-leases]` (the URL from `MYSQL_URL` only, never a flag) and `agboss migrate db` (the driver's `migrate` hook) apply `migrations/0001_baseline_0_1_3.sql`, recorded in `<prefix>agboss_migrations`. Concurrent runs serialize on one `GET_LOCK` per database and prefix, held by the run's own connection. MySQL commits every DDL statement on its own, so each migration is recorded `applying` before its first statement and `applied` after its last: a run interrupted in the middle is completed by the next run. A start (`SchemaSetup.Check`, the default) refuses a schema that is missing (`MySqlSchemaMissingError`), interrupted (`MySqlMigrationIncompleteError`), changed after release (`MySqlMigrationChangedError`), newer (`MySqlSchemaTooNewError`) or another release's (`MySqlSchemaIncompatibleError`); `SchemaSetup.MigrateOnStart` migrates instead. A run that would upgrade a migrated database refuses while an execution lease is live (`MySqlLiveLeasesError`) unless `--allow-live-leases`.
