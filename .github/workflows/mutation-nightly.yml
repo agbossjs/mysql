@@ -36,9 +36,9 @@ jobs:
       MUTATION_SHARD: ${{ matrix.shard }}
       AGBOSS_MYSQL_TEST_URL: mysql://root:pw@127.0.0.1:3306?allowPublicKeyRetrieval=true
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -54,7 +54,7 @@ jobs:
         run: npm run test:mutation -- --force
 
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mutation-report-${{ matrix.shard }}
           path: reports/mutation/
