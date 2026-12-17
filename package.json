@@ -1,7 +1,7 @@
 {
   "name": "@agboss/mysql",
   "version": "0.1.3",
-  "description": "MySQL 8.0.22+ / 8.4 LTS stores for AGBoss HarnessDSL: its guarantees under failure hold across application instances on one database — leases with fencing, fenced effects, shared budgets, the child queue, pauses, checkpoints and the audit log.",
+  "description": "MySQL 8.0.22+ / 8.4 LTS storage for AGBoss HarnessDSL agents: several application instances share execution trees on one database, with leases and fencing, fenced effects, shared budgets, the child queue, pauses, checkpoints, history and the audit log, so the core's guarantees under failure hold across pods. Runs on MySQL alone, no Redis needed; MariaDB, TiDB and Vitess are refused at start.",
   "type": "module",
   "license": "Apache-2.0",
   "publishConfig": {
