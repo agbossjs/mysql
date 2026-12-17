@@ -3,6 +3,7 @@
 api
 bin
 changes
+CHANGELOG.md
 CLAUDE.md
 eslint.config.js
 eslint.tests.js
