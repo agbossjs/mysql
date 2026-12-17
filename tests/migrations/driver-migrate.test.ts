@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { MySqlDriver, MySqlLiveLeasesError } from "../../src/index.js";
 import { migrateWithDriver } from "../../src/driver.js";
 import { revealing } from "../support/application-context.js";
-import { freshDatabase, historyRowsOf, leaseOf } from "../support/migrations.js";
+import { freshDatabase, historyRowsOf, leaseOf, PACKAGE_HISTORY } from "../support/migrations.js";
 
 /** `agboss migrate db` (agbossjs/mysql#3): the driver's migration hook on its resolved settings. */
 describe("MySqlDriver's migrate hook", () => {
@@ -14,16 +14,16 @@ describe("MySqlDriver's migrate hook", () => {
     ...(tablePrefix === undefined ? {} : { tablePrefix }),
   });
 
-  it("is the driver's migrate; it applies the baseline under the prefix, then nothing", async () => {
+  it("is the driver's migrate; it applies the package's migrations under the prefix, then nothing", async () => {
     const url = await freshDatabase();
     expect(MySqlDriver({ url: secret("MYSQL_URL") }).migrate).toBe(migrateWithDriver);
 
     const first = await migrateWithDriver(resolvedOf(url, "app_"), { allowLiveLeases: false });
     const second = await migrateWithDriver(resolvedOf(url, "app_"), { allowLiveLeases: false });
 
-    expect(first).toEqual({ applied: ["baseline_0_1_3"] });
+    expect(first).toEqual({ applied: ["baseline_0_1_3", "0_1_3_steer_fence"] });
     expect(second).toEqual({ applied: [] });
-    expect(await historyRowsOf(url, "app_")).toEqual(["1:baseline_0_1_3:applied"]);
+    expect(await historyRowsOf(url, "app_")).toEqual(PACKAGE_HISTORY);
   });
 
   it("passes the command's allowLiveLeases: a live lease with nothing pending refuses nothing", async () => {

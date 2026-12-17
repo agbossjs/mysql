@@ -18,6 +18,11 @@ money-path shards.
 - `AGBOSS_MYSQL_TEST_URL=mysql://root:pw@127.0.0.1:33306?allowPublicKeyRetrieval=true npx vitest run --maxWorkers=2`
   — the tests (they fail without a database, never skip). A MySQL for them:
   `docker run -d --name agboss-mysql-test --cpus 2 --memory 2g -e MYSQL_ROOT_PASSWORD=pw -p 33306:3306 mysql:8.4`.
+- `npm run test:faults` — the core's fault suite (`tests/faults`, real pods, a database `f_<uuid>`
+  per scenario), on the same `AGBOSS_MYSQL_TEST_URL`; `AGBOSS_FAULT_SHARD=k/n` for one shard. Not in
+  `npm test`.
+- `npm run check:api` / `npm run api:update` — the API report `api/mysql.api.md`; `npm run check:docs` —
+  every `ts` block of README.md, CLAUDE.md and `wiki/Running-on-MySQL.md` compiles.
 - `MUTATION_SHARD=<shard> npm run test:mutation` — Stryker on one shard of
   `scripts/mutation-shards.mjs`, `--concurrency 2` on a shared machine.
 
@@ -26,15 +31,18 @@ money-path shards.
 - `src/connection/` — `MySqlConnection` (DI token, `deps: [DATABASE_SETTINGS]`, effect `writes-db`;
   or `new MySqlConnection({ url, tablePrefix })` in a script/test) and its `MySqlPool`: every new
   connection is checked (`VERSION()`) and set up (`server-session.ts`: `READ COMMITTED`, UTC, strict
-  `sql_mode`, the command timeout as `innodb_lock_wait_timeout` and `max_execution_time`) before it is
-  lent. `pool.run(sql, params)` is one statement on a connection of its own; `pool.inTransaction(work)`
+  `sql_mode`, the command timeout as `innodb_lock_wait_timeout` and `max_execution_time`, the idle
+  bound `idleInTransactionTimeout` as `wait_timeout`) before it is lent. A side pool of one connection
+  (`pool.seeder`) runs the autocommit seed of a tenant's lock row while a transaction holds a main one. `pool.run(sql, params)` is one statement on a connection of its own; `pool.inTransaction(work)`
   keeps one connection (`Session`) for the whole transaction. Every statement is written with the
   schema's own names (`agboss_…`) and runs on the configured `tablePrefix`'s tables (`session.ts`
   rewrites `agboss_` names). Parameters are plain values only (`MySqlParameterError` otherwise): text,
   numbers, booleans, `Buffer`, `null` — never a `Date` (times are epoch ms numbers), never an object.
-  A command timeout is `StoreError.CallTimeout`; a lost answer of a COMMIT or an autocommit write is
-  `StoreError.OutcomeUnknown` (`outcome.ts`), and its connection is destroyed.
-- `migrations/0001_baseline_0_1_3.sql` — the schema (conventions in its header): keys `VARCHAR`
+  A command timeout is `StoreError.CallTimeout`; a COMMIT or an autocommit write is a known failure
+  only for a server refusal of the statement (a whitelist of SQLSTATE classes, `outcome.ts`), any
+  other error `StoreError.OutcomeUnknown`, and its connection is destroyed.
+- `migrations/0001_baseline_0_1_3.sql` and `0002_0_1_3_steer_fence.sql` (rerunnable: a change asked of
+  `information_schema` first, MySQL has no `ADD COLUMN IF NOT EXISTS`) — the schema (conventions in the baseline's header): keys `VARCHAR`
   `utf8mb4_0900_bin` (code-point order, no padding), unbounded keys found by a STORED `<col>_hash`
   (`WHERE x_hash = UNHEX(SHA2(?, 256)) AND x = ?`), times `BIGINT` epoch ms, flags `TINYINT(1)`,
   payloads `LONGTEXT` JSON text read by the core's depth-guarded `parsedStoredJson`.

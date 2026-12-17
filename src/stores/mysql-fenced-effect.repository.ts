@@ -10,27 +10,16 @@ import {
 import type { EffectKey } from "@agboss/core/stores";
 import { withAmbientTransaction } from "../connection/ambient.js";
 import { MySqlConnection } from "../connection/mysql-connection.js";
-import { changesOf, type Queryable } from "../connection/query.js";
+import type { Queryable } from "../connection/query.js";
 import { checkCancel } from "./cancel-fence.js";
 import { checkFence } from "./fence.js";
+import { removedExpiredEffects } from "./fenced-effects/effect-retention.js";
 import { insertRowOf, replayOf, storedRowOf } from "./fenced-effects/effect-rows.js";
 import { assertKeyAtEntry } from "./key-entry.js";
 import { storeNowOf } from "./store-time.js";
 import type { DataMap } from "@agboss/core";
 import { FENCED_EFFECT_DATA_MAP } from "./data-maps/service-maps.js";
 import { erasingOn } from "./erasure/erase-by-map.js";
-
-/** The tables a retention empties of what expired, the marks last (a scope's mark keeps its keys' latest expiry). */
-const EXPIRING = [
-  "agboss_fenced_effect_results",
-  "agboss_fenced_effect_business_results",
-  "agboss_fenced_effect_marks",
-] as const;
-
-/** A business key's lock row whose key has no result any more. */
-const ORPHAN_LOCKS = `DELETE FROM agboss_fenced_effect_business_locks WHERE NOT EXISTS (
-    SELECT 1 FROM agboss_fenced_effect_business_results r WHERE r.tenant_id = agboss_fenced_effect_business_locks.tenant_id
-      AND r.name = agboss_fenced_effect_business_locks.name AND r.business_key = agboss_fenced_effect_business_locks.business_key)`;
 
 /**
  * `FencedEffectRepository` on MySQL (#500, #482, agbossjs/mysql#2): each scope's mark and each
@@ -85,20 +74,14 @@ export class MySqlFencedEffectRepository extends FencedEffectRepository {
   /**
    * Removes the results and marks whose `expires_at` has come (`<= now`); a row with none
    * (`Ttl.Forever`) is never removed. A scope's mark keeps the latest expiry of its keys. The lock
-   * rows of business keys left with no result go too. How many results and marks went.
+   * rows of business keys left with no result go too, each taken by its key unless a writer holds it (a key in use).
+   * How many results and marks went.
    */
-  async deleteExpired(now: Date): Promise<number> {
-    return this.connection.pool.inLongTransaction(async (session) => {
-      let removed = 0;
-      for (const table of EXPIRING)
-        removed += await changesOf(
-          session,
-          `DELETE FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ?`,
-          [now.getTime()],
-        );
-      await changesOf(session, ORPHAN_LOCKS);
-      return removed;
-    });
+  deleteExpired(now: Date): Promise<number> {
+    // each row by its whole key, the lock rows unless a writer holds them (`effect-retention.ts`, agbossjs/mysql#4)
+    return this.connection.pool.inLongTransaction((session) =>
+      removedExpiredEffects(session, now.getTime()),
+    );
   }
 
   async #effect<TResult>(

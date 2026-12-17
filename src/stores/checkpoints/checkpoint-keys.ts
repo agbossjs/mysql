@@ -1,10 +1,11 @@
-import type { RunnableConfig } from "@langchain/core/runnables";
 import {
-  WRITES_IDX_MAP,
+  DEFAULT_TENANT_ID,
+  rootExecutionIdOf,
   type CheckpointListOptions,
   type CheckpointTuple,
-} from "@langchain/langgraph-checkpoint";
-import { DEFAULT_TENANT_ID, rootExecutionIdOf } from "@agboss/core/stores";
+  type RunnableConfig,
+  WRITES_IDX_MAP,
+} from "@agboss/core/stores";
 import { z } from "zod";
 import { rowsOf, type Queryable } from "../../connection/query.js";
 
@@ -181,6 +182,7 @@ export const matchesMetadata = (
   return Object.entries(options.filter ?? {}).every(([key, value]) => metadata[key] === value);
 };
 
-/** The index of the `position`-th write of a task to `channel` (special channels: LangGraph's map, negative). */
+/** The index of the `position`-th write of a task to `channel`: a special channel (errors, scheduled, interrupts, resumes)
+ * at LangGraph's fixed negative index, `WRITES_IDX_MAP` of `@agboss/core/stores` (agbossjs/agboss#1599). */
 export const writeIndexOf = (channel: string, position: number): number =>
   WRITES_IDX_MAP[channel] ?? position;

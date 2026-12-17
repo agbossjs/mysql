@@ -36,7 +36,10 @@ export interface MySqlDriverOptions {
   readonly poolSize?: number;
   /** What the start does with the schema (default `SchemaSetup.Check`). */
   readonly schemaSetup?: SchemaSetup;
-  /** The time options, in `Milliseconds`: the command timeout (100 ms to 30 s, default 10 s). */
+  /**
+   * The time options, in `Milliseconds`: the command timeout and the idle bound of a session
+   * (`idleInTransactionTimeout`, the server's `wait_timeout`), each 100 ms to 30 s, default 10 s.
+   */
   readonly timeouts?: DriverTimeouts;
 }
 
@@ -86,6 +89,7 @@ export function MySqlDriver(options: MySqlDriverOptions): DatabaseDriver {
   if (typeof tablePrefix === "string") checkedTablePrefixOf(tablePrefix);
   if (poolSize !== undefined) checkedPoolSizeOf(poolSize);
   checkedTimeoutOf("commandTimeout", timeouts?.commandTimeout);
+  checkedTimeoutOf("idleInTransactionTimeout", timeouts?.idleInTransactionTimeout);
   return defineStorageDriver({
     role: StorageRole.Database,
     backend: backendOf(tablePrefix),

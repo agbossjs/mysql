@@ -16,27 +16,33 @@ const TreeRow = z.object({
   is_erased: Flag,
 });
 
-/** The fence rows that carry the scope's key (a tenant's: all of them) and, for a tenant, the roots no fence row names. */
-function sourceOf(scope: ErasureScope): { readonly sql: string; readonly parameters: string[] } {
-  const key =
-    scope.kind === ErasureKind.Owner
-      ? { clause: "owner_id = ?", values: [scope.ownerId] }
-      : scope.kind === ErasureKind.Thread
-        ? { clause: "thread_id = ?", values: [scope.threadId] }
-        : { clause: "1 = 1", values: [] };
-  const fences = `SELECT tenant_id, root_execution_id, owner_id, thread_id,
+/** A scope's fence rows: the tenant's, with `clause` (a tenant's: all of them). */
+const fencesWhere = (
+  clause: string,
+): string => `SELECT tenant_id, root_execution_id, owner_id, thread_id,
       cancel_requested_at IS NOT NULL AS is_cancelled, erased_at IS NOT NULL AS is_erased
-    FROM agboss_tree_fences WHERE tenant_id = ? AND ${key.clause}`;
-  // a tenant's trees are also the roots of `agboss_execution_ids` that no fence row names: a claim carried no key (its
-  // thread was minted afterwards and the crash came before the claim that names it), so nothing else knows them
-  const unkeyed = `SELECT e.tenant_id, e.root_execution_id, NULL AS owner_id, NULL AS thread_id,
+    FROM agboss_tree_fences WHERE tenant_id = ? AND ${clause}`;
+
+/**
+ * A tenant's trees are also the roots of `agboss_execution_ids` that no fence row names: a claim carried no key (its
+ * thread was minted afterwards and the crash came before the claim that names it), so nothing else knows them.
+ */
+const UNKEYED = `SELECT e.tenant_id, e.root_execution_id, NULL AS owner_id, NULL AS thread_id,
       0 AS is_cancelled, 0 AS is_erased
     FROM agboss_execution_ids e WHERE e.tenant_id = ? AND NOT EXISTS (
       SELECT 1 FROM agboss_tree_fences f WHERE f.tenant_id = e.tenant_id AND f.root_execution_id = e.root_execution_id)
     GROUP BY e.tenant_id, e.root_execution_id`;
-  return scope.kind === ErasureKind.Tenant
-    ? { sql: `${fences} UNION ALL ${unkeyed}`, parameters: [scope.tenantId, scope.tenantId] }
-    : { sql: fences, parameters: [scope.tenantId, ...key.values] };
+
+/** The fence rows that carry the scope's key and, for a tenant, every fence row and the roots no fence row names. */
+function sourceOf(scope: ErasureScope): { readonly sql: string; readonly parameters: string[] } {
+  if (scope.kind === ErasureKind.Tenant)
+    return {
+      sql: `${fencesWhere("1 = 1")} UNION ALL ${UNKEYED}`,
+      parameters: [scope.tenantId, scope.tenantId],
+    };
+  return scope.kind === ErasureKind.Owner
+    ? { sql: fencesWhere("owner_id = ?"), parameters: [scope.tenantId, scope.ownerId] }
+    : { sql: fencesWhere("thread_id = ?"), parameters: [scope.tenantId, scope.threadId] };
 }
 
 /** One page of the trees a scope reaches, by root execution id (code point order), after the cursor. */
@@ -76,13 +82,16 @@ const FenceKeys = z.object({
 });
 
 const MARK_ERASED = `UPDATE agboss_tree_fences SET erased_at = COALESCE(erased_at, ${DATABASE_MS}),
-    owner_id = COALESCE(owner_id, ?), thread_id = COALESCE(thread_id, ?), external_pause_reason = NULL
+    owner_id = COALESCE(owner_id, ?), thread_id = COALESCE(thread_id, ?), external_pause_reason = NULL,
+    pending_steer = NULL, hold_reason = NULL, hold_build = NULL, held_at = NULL, lift_at = NULL
   ${TREE_WHERE}`;
 
 /**
- * `erased_at` on the tree's fence row (once, the database's time) and its free-text pause reason
- * cleared: a transaction of that row alone (agbossjs/agboss#1453 decision 85) — seeded and locked,
- * then written only when there is something left to set (not erased yet, a reason, a key to fill),
+ * `erased_at` on the tree's fence row (once, the database's time) and its free text cleared — the
+ * pause's reason, the pending directive (agbossjs/agboss#1529) and the framework's hold (its reason,
+ * build and times; its epoch and the fence stay: an erased tree is held by nobody, agbossjs/agboss#1604): a transaction of that row alone
+ * (agbossjs/agboss#1453 decision 85) — seeded and locked, then written only when there is something
+ * left to set (not erased yet, a reason, a directive or a hold, a key to fill),
  * so an erasure asked again rewrites nothing. It takes no lease, mark or thread lock, so it can
  * neither deadlock with a renewal nor wait for a fenced write beyond the row's own lock. `true` when
  * this call set it.
@@ -100,7 +109,7 @@ export async function markedErased(
     await lockedFence(
       client,
       tree,
-      "erased_at IS NOT NULL AS is_erased, external_pause_reason IS NOT NULL AS has_reason, owner_id, thread_id",
+      "erased_at IS NOT NULL AS is_erased, external_pause_reason IS NOT NULL OR pending_steer IS NOT NULL OR hold_reason IS NOT NULL AS has_reason, owner_id, thread_id",
       WRITE_LOCK,
     ),
   );

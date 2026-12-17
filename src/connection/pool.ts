@@ -1,4 +1,4 @@
-import mysql, { type Pool, type PoolConnection } from "mysql2/promise";
+import mysql, { type Pool, type PoolOptions } from "mysql2/promise";
 import { MySqlConnectionClosedError } from "../errors.js";
 import { connectTimeoutOf, typeCast } from "./pool-options.js";
 import type { Queryable } from "./query.js";
@@ -14,9 +14,35 @@ export interface PoolSettings {
   readonly tablePrefix: string;
   readonly poolSize: number;
   readonly commandTimeout: number;
+  /** The idle bound of a session, ms (the server's `wait_timeout`). */
+  readonly idleTimeout: number;
 }
 
 const VersionRow = z.object({ version: z.string() });
+
+/** A mysql2 pool of `size` connections to `url`, as every connection of the package is opened. */
+function poolOf(url: string, size: number): Pool {
+  const options: PoolOptions = {
+    uri: url,
+    connectionLimit: size,
+    connectTimeout: connectTimeoutOf(url),
+    charset: "UTF8MB4_0900_BIN",
+    supportBigNumbers: true,
+    bigNumberStrings: false,
+    dateStrings: true,
+    multipleStatements: false,
+    // Stryker disable next-line BooleanLiteral: TCP keep-alive probes a link silent for minutes, which no test run sees; the server's idle bound and the command timeout are what the tests prove
+    enableKeepAlive: true,
+    typeCast,
+  };
+  const pool = mysql.createPool(options);
+  // an idle connection that fails (the server's idle bound ended it) leaves the pool by itself;
+  // nothing to do but not crash
+  pool.on("connection", (connection) => {
+    connection.on("error", () => undefined);
+  });
+  return pool;
+}
 
 /**
  * The pool of one application instance: `poolSize` connections, each set up once before it is
@@ -24,35 +50,37 @@ const VersionRow = z.object({ version: z.string() });
  * runs on (`MySqlUnsupportedVersionError` otherwise). A statement outside a transaction takes a
  * connection for itself; a transaction keeps one for all its statements, so a pool of one never
  * deadlocks. A connection that failed past trust is destroyed, never given back.
+ *
+ * Beside it, a pool of one connection of the same setup (`seeder`, agbossjs/mysql#4): the autocommit
+ * insert that seeds a tenant's lock row while the caller's transaction holds a connection of the main
+ * pool. A pool of one would otherwise wait for itself on the first actor-bearing write of a tenant.
+ * An instance opens at most `poolSize` + 1 connections.
  */
 export class MySqlPool implements Queryable {
   /** The actor machinery of the pool (agbossjs/agboss#1471): the key ring every store's write guard works under. */
-  readonly actors = new MySqlActors(this);
+  readonly actors: MySqlActors;
+  /** One autocommit statement on the side connection: a lock row's seed, never inside a transaction. */
+  readonly seeder: Queryable;
   readonly #pool: Pool;
+  readonly #side: Pool;
   readonly #settings: PoolSettings;
   readonly #prefixed: (sql: string) => string;
-  readonly #ready = new WeakSet<PoolConnection>();
+  /**
+   * The connections set up, by the driver's own connection: mysql2/promise wraps it in a new object
+   * at every loan, so a set of the wrappers never found one and set every loan up again.
+   */
+  readonly #ready = new WeakSet<object>();
   #isClosed = false;
 
   constructor(settings: PoolSettings) {
     this.#settings = settings;
     this.#prefixed = prefixedOf(settings.tablePrefix);
-    this.#pool = mysql.createPool({
-      uri: settings.url,
-      connectionLimit: settings.poolSize,
-      connectTimeout: connectTimeoutOf(settings.url),
-      charset: "UTF8MB4_0900_BIN",
-      supportBigNumbers: true,
-      bigNumberStrings: false,
-      dateStrings: true,
-      multipleStatements: false,
-      enableKeepAlive: true,
-      typeCast,
-    });
-    // an idle connection that fails leaves the pool by itself; nothing to do but not crash
-    this.#pool.on("connection", (connection) => {
-      connection.on("error", () => undefined);
-    });
+    this.#pool = poolOf(settings.url, settings.poolSize);
+    this.#side = poolOf(settings.url, 1);
+    this.seeder = {
+      run: (sql, parameters) => this.#withSession(this.#side, (s) => s.run(sql, parameters)),
+    };
+    this.actors = new MySqlActors(this.seeder);
   }
 
   /** The configured table prefix (`""` for none). */
@@ -71,13 +99,8 @@ export class MySqlPool implements Queryable {
   }
 
   /** `work` with one connection of the pool, not in a transaction. */
-  async withSession<TResult>(work: (session: Session) => Promise<TResult>): Promise<TResult> {
-    const session = await this.#checkout();
-    try {
-      return await work(session);
-    } finally {
-      this.#giveBack(session);
-    }
+  withSession<TResult>(work: (session: Session) => Promise<TResult>): Promise<TResult> {
+    return this.#withSession(this.#pool, work);
   }
 
   /**
@@ -94,7 +117,8 @@ export class MySqlPool implements Queryable {
         await session.run("COMMIT");
         return result;
       } catch (error) {
-        if (!session.isBroken) await session.run("ROLLBACK").catch(() => undefined);
+        // a broken session rejects it at once, without the server (it rolls back when the session ends)
+        await session.run("ROLLBACK").catch(() => undefined);
         throw error;
       }
     });
@@ -110,35 +134,61 @@ export class MySqlPool implements Queryable {
 
   /** Ends the pool: idle connections close, the ones in use are destroyed. */
   async end(): Promise<void> {
-    if (this.#isClosed) return;
+    // a second end finds both pools ended: their refusal is caught below
     this.#isClosed = true;
-    await this.#pool.end().catch(() => undefined);
+    await Promise.all(
+      [this.#pool.end(), this.#side.end()].map((ended) => ended.catch(() => undefined)),
+    );
   }
 
-  async #checkout(): Promise<Session> {
+  /**
+   * `work` on a connection of `pool`; once more on another when its first statement met the server's
+   * notice that the connection had been ended for inactivity before it (agbossjs/mysql#4: a pod frozen
+   * past the idle bound wakes with such connections in its pool) — the server ran nothing of it.
+   */
+  async #withSession<TResult>(
+    pool: Pool,
+    work: (session: Session) => Promise<TResult>,
+    retries = 1,
+  ): Promise<TResult> {
+    const session = await this.#checkout(pool);
+    try {
+      return await work(session);
+    } catch (error) {
+      if (retries === 0 || !session.wasEndedBefore) throw error;
+    } finally {
+      // the ended connection was destroyed, before any other is taken
+      this.#giveBack(session);
+    }
+    // nothing of `work` ran on the server: once more, on another connection, never again after it
+    return this.#withSession(pool, work, retries - 1);
+  }
+
+  async #checkout(pool: Pool): Promise<Session> {
     if (this.#isClosed) throw new MySqlConnectionClosedError();
-    const connection = await this.#pool.getConnection();
+    const connection = await pool.getConnection();
     const session = new Session(connection, {
       prefixed: this.#prefixed,
       commandTimeout: this.#settings.commandTimeout,
       actors: this.actors,
     });
-    if (this.#ready.has(connection)) return session;
+    if (this.#ready.has(connection.connection)) return session;
     try {
       const [rows] = await connection.query("SELECT VERSION() AS version");
       assertSupportedVersion(VersionRow.parse((rows as unknown[])[0]).version);
-      for (const statement of sessionStatementsOf(this.#settings.commandTimeout))
+      const { commandTimeout, idleTimeout } = this.#settings;
+      for (const statement of sessionStatementsOf(commandTimeout, idleTimeout))
         await connection.query(statement);
     } catch (error) {
       connection.destroy();
       throw error;
     }
-    this.#ready.add(connection);
+    this.#ready.add(connection.connection);
     return session;
   }
 
+  /** The session's connection back to the pool: a broken one was destroyed, and mysql2 never lends it again. */
   #giveBack(session: Session): void {
-    if (session.isBroken) return;
     session.connection.release();
   }
 }

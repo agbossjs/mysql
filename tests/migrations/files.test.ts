@@ -5,18 +5,39 @@ import {
   newestVersionOf,
   statementsOf,
 } from "../../src/migrations/files.js";
-import { migrationsFolder } from "../support/migrations.js";
+import { laterFile, laterVersion, migrationsFolder, NEWEST } from "../support/migrations.js";
 
 /** The package's migration files: their order, their checksums, their statements (agbossjs/mysql#3). */
 describe("migration files", () => {
-  it("the package ships one baseline, 0001_baseline_0_1_3, its checksum the SHA-256 of its text", () => {
+  it("the package ships the baseline 0001_baseline_0_1_3 and 0002_0_1_3_steer_fence, each checksum the SHA-256 of its text", () => {
     const files = migrationsIn();
 
     expect(files.map((file) => `${String(file.version)}:${file.name}`)).toEqual([
       "1:baseline_0_1_3",
+      "2:0_1_3_steer_fence",
     ]);
-    expect(files[0]?.checksum).toMatch(/^[0-9a-f]{64}$/u);
-    expect(files[0]?.checksum).toBe(checksumOf(files[0]?.sql ?? ""));
+    for (const file of files) {
+      expect(file.checksum).toMatch(/^[0-9a-f]{64}$/u);
+      expect(file.checksum).toBe(checksumOf(file.sql));
+    }
+  });
+
+  it("0002 asks information_schema under the prefix, and its session variables and statements keep their names", () => {
+    const steer = migrationsIn()[1];
+    const statements = statementsOf(steer?.sql ?? "", "p_");
+
+    expect(statements).toHaveLength(8);
+    expect(statements[0]).toContain(
+      "'ALTER TABLE p_agboss_tree_fences ADD COLUMN pending_steer LONGTEXT NULL'",
+    );
+    expect(statements[0]).toContain(
+      "table_name = 'p_agboss_tree_fences' AND column_name = 'pending_steer'",
+    );
+    expect(statements[1]).toBe("PREPARE steer_column FROM @steer_column");
+    expect(statements[4]).toContain(
+      "'CREATE INDEX p_agboss_pauses_by_pause_id ON p_agboss_pauses (pause_id, seq)'",
+    );
+    expect(statements[4]).toContain("index_name = 'p_agboss_pauses_by_pause_id'");
   });
 
   it("a Windows checkout (CRLF) has the same checksum and statements", () => {
@@ -56,17 +77,19 @@ describe("migration files", () => {
   });
 
   it("a gap in the versions fails before anything is applied; other files are ignored", () => {
-    const gap = migrationsFolder({ "0003_skipped_two.sql": "SELECT 1;\n" });
+    const gap = migrationsFolder({ [laterFile("skipped_one", 2)]: "SELECT 1;\n" });
     const ignored = migrationsFolder({
       "README.md": "notes",
       "2_short.sql": "SELECT 1;\n",
       // a name with something before its version, or after its extension, is no migration
-      "a0002_prefixed.sql": "SELECT 1;\n",
-      "0002_backup.sql.orig": "SELECT 1;\n",
+      [`a${laterFile("prefixed")}`]: "SELECT 1;\n",
+      [`${laterFile("backup")}.orig`]: "SELECT 1;\n",
     });
 
-    expect(() => migrationsIn(gap)).toThrow(/has version 3, expected 2/u);
-    expect(migrationsIn(ignored)).toHaveLength(1);
+    expect(() => migrationsIn(gap)).toThrow(
+      `has version ${String(laterVersion(2))}, expected ${String(laterVersion())}`,
+    );
+    expect(migrationsIn(ignored)).toHaveLength(NEWEST);
   });
 
   it("a ; with spaces after it ends its statement; the last statement needs no line end", () => {
@@ -81,6 +104,6 @@ describe("migration files", () => {
 
   it("the newest version of no migrations is 0", () => {
     expect(newestVersionOf([])).toBe(0);
-    expect(newestVersionOf(migrationsIn())).toBe(1);
+    expect(newestVersionOf(migrationsIn())).toBe(2);
   });
 });

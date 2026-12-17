@@ -23,6 +23,7 @@ import {
   eligibleOf,
   MARK_CLAIMED,
 } from "./child-queue/child-queue-sql.js";
+import { deletedChildrenOf } from "./child-queue/child-queue-delete.js";
 import { saveChild } from "./child-queue/child-queue-save.js";
 import type { DataMap } from "@agboss/core";
 import { CHILD_EXECUTION_QUEUE_DATA_MAP } from "./data-maps/service-maps.js";
@@ -171,15 +172,8 @@ export class MySqlChildExecutionQueueRepository extends ChildExecutionQueueRepos
     return completed === 1;
   }
 
-  async deleteAllByTenantIdAndRootExecutionId(
-    tenantId: string,
-    rootExecutionId: string,
-  ): Promise<void> {
-    await changesOf(
-      this.connection.pool,
-      "DELETE FROM agboss_child_execution_queue WHERE tenant_id = ? AND root_execution_id = ?",
-      [tenantId, rootExecutionId],
-    );
+  deleteAllByTenantIdAndRootExecutionId(tenantId: string, rootExecutionId: string): Promise<void> {
+    return deletedChildrenOf(this.connection.pool, tenantId, rootExecutionId);
   }
 
   async countByStatus(): Promise<ChildExecutionQueueCounts> {

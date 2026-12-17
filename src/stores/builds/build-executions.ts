@@ -114,16 +114,46 @@ const COUNTS = `SELECT b.latest_snapshot_hash AS snapshot_hash, r.status AS stat
 
 /**
  * The snapshots nothing names: no instance alive since the instant, no resting (`paused`, `running`) execution's latest
- * build, no queued or running child. The subqueries read without locks (`READ COMMITTED`); the application's lock
- * keeps a registration out.
+ * build, no queued or running child. The application's lock keeps a registration out. Every removal names one snapshot by
+ * its whole primary key (agbossjs/mysql#4): the subqueries of a `DELETE` read every row they reach under a shared lock —
+ * a child another instance was claiming, an instance's heartbeat, a run's record or stamp, of any application, was
+ * waited for. Which snapshots go is read without a lock; each is locked by its key and read again (the subqueries of a
+ * locking read take no lock), then deleted by its key.
  */
-const SWEEP = `DELETE FROM agboss_snapshots WHERE application_name = ?
+const UNNAMED = `application_name = ?
   AND snapshot_hash NOT IN (SELECT snapshot_hash FROM agboss_build_instances WHERE application_name = ? AND beat_at >= ?)
   AND snapshot_hash NOT IN (SELECT b.latest_snapshot_hash FROM agboss_execution_builds b JOIN agboss_execution_records r
     ON r.tenant_id = b.tenant_id AND r.run_id = b.root_execution_id
     WHERE b.application_name = ? AND r.status IN ('paused', 'running'))
   AND snapshot_hash NOT IN (SELECT q.snapshot_hash FROM agboss_child_execution_queue q
     WHERE q.snapshot_hash IS NOT NULL AND q.status IN ('queued', 'running'))`;
+
+const UNNAMED_KEYS = `SELECT snapshot_hash FROM agboss_snapshots WHERE ${UNNAMED} ORDER BY snapshot_hash`;
+
+/** The lock a candidate is held under until the transaction ends; a constant of its own. */
+const CANDIDATE_LOCK = "FOR UPDATE";
+
+const LOCK_UNNAMED = `SELECT snapshot_hash FROM agboss_snapshots WHERE snapshot_hash = ? AND ${UNNAMED} ${CANDIDATE_LOCK}`;
+
+const DELETE_SNAPSHOT =
+  "DELETE FROM agboss_snapshots WHERE application_name = ? AND snapshot_hash = ?";
+
+const HashRow = z.object({ snapshot_hash: z.string() });
+
+/** The sweep under the application's lock: every candidate locked first, then each deleted; how many went. */
+async function swept(client: Queryable, application: string, since: number): Promise<number> {
+  await lockedOn(client, application);
+  const at = [application, application, since, application];
+  const unnamed: string[] = [];
+  for (const row of await rowsOf(client, UNNAMED_KEYS, at)) {
+    const hash = HashRow.parse(row).snapshot_hash;
+    if ((await firstRowOf(client, LOCK_UNNAMED, [hash, ...at])) !== undefined) unnamed.push(hash);
+  }
+  let removed = 0;
+  for (const hash of unnamed)
+    removed += await changesOf(client, DELETE_SNAPSHOT, [application, hash]);
+  return removed;
+}
 
 /** The stamps, the resting reads and the sweep. */
 export const executionsOf = (
@@ -139,8 +169,5 @@ export const executionsOf = (
   restingCounts: async (application) =>
     (await rowsOf(pool(), COUNTS, [application])).map(countOfRow),
   sweepSnapshots: (application, since) =>
-    pool().inTransaction(async (client) => {
-      await lockedOn(client, application);
-      return changesOf(client, SWEEP, [application, application, since, application]);
-    }),
+    pool().inTransaction((client) => swept(client, application, since)),
 });

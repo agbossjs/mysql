@@ -1,0 +1,6 @@
+---
+section: Fixed
+issue: 4
+---
+
+**The retentions of the fenced effects, the outbound calls and the mesh requests remove each row by its whole primary key** (agbossjs/mysql#4), as the pauses' retention does: on MySQL 8.4 a `DELETE` by a range of `expires_at` is answered by a scan of the table when the expired rows are a large share of it, or by a range that locks the first row past its end, and waited for a row it did not remove that another session held, failing with `ER_LOCK_WAIT_TIMEOUT` (1205). `MySqlFencedEffectRepository.deleteExpired` also removed the lock rows of business keys left with no result by a `DELETE` with no predicate to narrow it — a scan of the whole table every time, which waited for the lock row of any business key a live effect held while its work ran. Now the candidates are read without a lock and each is removed by its key, its condition read again on the locked row (a mark a live effect raised, a failed call claimed again, a request taken over are waited for and kept); a business key's lock row is taken by its key as its writers take it, and left to a later retention while a writer holds it (`FOR UPDATE SKIP LOCKED`), then removed only while its key still has no result. Which rows are removed is unchanged, but for a lock row in use at the time. No migration.

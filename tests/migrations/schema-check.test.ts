@@ -20,7 +20,13 @@ import {
   connectionTo,
   freshDatabase,
   historyRowsOf,
+  laterFile,
+  laterRow,
+  laterVersion,
   migrationsFolder,
+  NEWEST,
+  PACKAGE_APPLIED,
+  PACKAGE_HISTORY,
   rejectionOf,
   tablesOf,
   untilNoOtherSession,
@@ -31,8 +37,7 @@ import {
  * decides from the history, what `SchemaSetup.MigrateOnStart` migrates, and the pool ended when it fails.
  */
 
-const BASELINE = "1:baseline_0_1_3:applied";
-const LATER = { "0002_later.sql": "CREATE TABLE IF NOT EXISTS agboss_later (id INT);\n" };
+const LATER = { [laterFile("later")]: "CREATE TABLE IF NOT EXISTS agboss_later (id INT);\n" };
 
 /** `onInit` of a connection to `url`; its rejection (`undefined` when it started), the connection ended. */
 async function startOf(
@@ -78,7 +83,7 @@ describe("MySqlConnection.onInit: the schema", () => {
     const failure = await startOf(url);
 
     expect(failure).toBeInstanceOf(MySqlSchemaMissingError);
-    expect(failure).toMatchObject({ code: "mysql.schema-missing", applied: 0, expected: 1 });
+    expect(failure).toMatchObject({ code: "mysql.schema-missing", applied: 0, expected: NEWEST });
     expect(String(failure)).toContain("npx agboss-mysql migrate");
     expect(String(failure)).toContain("agboss migrate db");
     expect(await tablesOf(url)).toEqual([]);
@@ -101,8 +106,8 @@ describe("MySqlConnection.onInit: the schema", () => {
     expect(refused).toMatchObject({ version: 1, migration: "baseline_0_1_3" });
 
     const report = await migrateMySql({ url });
-    expect(report.applied).toEqual([{ version: 1, name: "baseline_0_1_3" }]);
-    expect(await historyRowsOf(url)).toEqual([BASELINE]);
+    expect(report.applied).toEqual(PACKAGE_APPLIED);
+    expect(await historyRowsOf(url)).toEqual(PACKAGE_HISTORY);
     expect(await startOf(url)).toBeUndefined();
   });
 
@@ -111,7 +116,7 @@ describe("MySqlConnection.onInit: the schema", () => {
     await halfMigrated(url, 3);
 
     expect(await startOf(url, { schemaSetup: SchemaSetup.MigrateOnStart })).toBeUndefined();
-    expect(await historyRowsOf(url)).toEqual([BASELINE]);
+    expect(await historyRowsOf(url)).toEqual(PACKAGE_HISTORY);
   });
 
   it("SchemaSetup.MigrateOnStart: two instances starting at once migrate once, both start", async () => {
@@ -124,7 +129,7 @@ describe("MySqlConnection.onInit: the schema", () => {
     );
 
     expect(failures).toEqual([undefined, undefined]);
-    expect(await historyRowsOf(url, "p_")).toEqual([BASELINE]);
+    expect(await historyRowsOf(url, "p_")).toEqual(PACKAGE_HISTORY);
   });
 
   it("a recorded checksum that is not the file's: MySqlMigrationChangedError under either setup", async () => {
@@ -163,7 +168,7 @@ describe("MySqlConnection.onInit: the schema", () => {
     for (const schemaSetup of [SchemaSetup.Check, SchemaSetup.MigrateOnStart]) {
       const failure = await startOf(url, { schemaSetup });
       expect(failure).toBeInstanceOf(MySqlSchemaTooNewError);
-      expect(failure).toMatchObject({ applied: 2, expected: 1 });
+      expect(failure).toMatchObject({ applied: laterVersion(), expected: NEWEST });
     }
   });
 
@@ -180,13 +185,13 @@ describe("MySqlConnection.onInit: the schema", () => {
 });
 
 describe("checkSchema: an older schema and the lock", () => {
-  const FILES = migrationsIn(migrationsFolder(LATER));
+  const files = () => migrationsIn(migrationsFolder(LATER));
 
-  /** The check against `FILES` on a session of the test's own. */
+  /** The check against `files()` on a session of the test's own. */
   async function checked(url: string, schemaSetup: SchemaSetup): Promise<void> {
     const session = await MigrationSession.open(url, "");
     try {
-      await checkSchema({ url, tablePrefix: "", database: session, schemaSetup, files: FILES });
+      await checkSchema({ url, tablePrefix: "", database: session, schemaSetup, files: files() });
     } finally {
       await session.end();
     }
@@ -199,8 +204,8 @@ describe("checkSchema: an older schema and the lock", () => {
     const failure = await rejectionOf(checked(url, SchemaSetup.Check));
 
     expect(failure).toBeInstanceOf(MySqlSchemaMissingError);
-    expect(failure).toMatchObject({ applied: 1, expected: 2 });
-    expect(await historyRowsOf(url)).toEqual([BASELINE]);
+    expect(failure).toMatchObject({ applied: NEWEST, expected: laterVersion() });
+    expect(await historyRowsOf(url)).toEqual(PACKAGE_HISTORY);
   });
 
   it("MigrateOnStart brings an older schema up and leaves the migration lock free", async () => {
@@ -209,7 +214,7 @@ describe("checkSchema: an older schema and the lock", () => {
 
     await checked(url, SchemaSetup.MigrateOnStart);
 
-    expect(await historyRowsOf(url)).toEqual([BASELINE, "2:later:applied"]);
+    expect(await historyRowsOf(url)).toEqual([...PACKAGE_HISTORY, laterRow("later")]);
     // the lease wait's connection, the run's and the check's own: all ended
     await untilNoOtherSession(url);
     const connection = await connectionTo(url);
@@ -224,7 +229,7 @@ describe("checkSchema: an older schema and the lock", () => {
 
   it("a begun row below an applied one (a history edited by hand) is incomplete, never current", async () => {
     const url = await freshDatabase();
-    await migrateWith({ url }, FILES);
+    await migrateWith({ url }, files());
     await onDatabase(url, ["UPDATE agboss_migrations SET status = 'applying' WHERE version = 1"]);
 
     const failure = await rejectionOf(checked(url, SchemaSetup.Check));

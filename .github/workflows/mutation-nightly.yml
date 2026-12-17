@@ -1,0 +1,60 @@
+name: Mutation (nightly, cold)
+
+# agbossjs/agboss#1213, as agbossjs/postgres's mutation-nightly.yml: every shard of
+# scripts/mutation-shards.mjs with no cached results (`--force`), so a mutant an incremental run
+# kept as killed is tested again against today's tests.
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    name: mutation ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [fencing, effects-and-calls, money, pauses, store-bound, migrations, erasure, actors]
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: pw
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -ppw --silent"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      MUTATION_SHARD: ${{ matrix.shard }}
+      AGBOSS_MYSQL_TEST_URL: mysql://root:pw@127.0.0.1:3306?allowPublicKeyRetrieval=true
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      # the CLI's tests run bin/, which imports the built package
+      - name: Build
+        run: npm run build
+
+      - name: Mutation testing of the shard, every mutant (break below 100 % killed or justified)
+        run: npm run test:mutation -- --force
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report-${{ matrix.shard }}
+          path: reports/mutation/

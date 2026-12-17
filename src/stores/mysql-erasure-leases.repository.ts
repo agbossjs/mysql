@@ -12,6 +12,7 @@ import type { ExecutionIdentity, ExecutionTree } from "@agboss/core/stores";
 import type { Milliseconds } from "@agboss/core/units";
 import { actorRewriteById } from "./erasure/erasure-actors.js";
 import { claimedWithKeys } from "./erasure/erasure-claim.js";
+import { underClaimLock } from "./erasure/erasure-locks.js";
 import {
   cancelledErasure,
   claimedJob,
@@ -33,7 +34,9 @@ import { MySqlLeaseMarks } from "./mysql-lease-marks.repository.js";
  */
 export abstract class MySqlErasureLeases extends MySqlLeaseMarks {
   async claimExecutionId(identity: ExecutionIdentity): Promise<boolean> {
-    return this.connection.pool.inTransaction((session) => claimedWithKeys(session, identity));
+    return underClaimLock(this.connection.pool, identity.tenantId, (session) =>
+      claimedWithKeys(session, identity),
+    );
   }
 
   openErasure(request: ErasureOpen): Promise<ErasureJob> {

@@ -6,7 +6,7 @@ import {
 } from "@agboss/core";
 import { z } from "zod";
 import { MySqlConnection } from "../connection/mysql-connection.js";
-import { changesOf, firstRowOf } from "../connection/query.js";
+import { changesOf, firstRowOf, rowsOf } from "../connection/query.js";
 import { checkTreeNotErased } from "./cancel-fence.js";
 import { jsonOf, valueOfJson } from "./rows.js";
 import type { DataMap } from "@agboss/core";
@@ -37,6 +37,19 @@ const DUPLICATE_ENTRY = 1062;
  */
 const INSERT_KEY = `INSERT INTO agboss_execution_tree_keys (tenant_id, root_execution_id, tree_key, value)
   VALUES (?, ?, ?, ?)`;
+
+/**
+ * A tree's keys, read without a lock, and one key deleted by the whole primary key (agbossjs/mysql#4): a `DELETE` by
+ * `tenant_id = ? AND root_execution_id = ?` locks (and waits for) every row it scans, and it is planned as a scan of
+ * the table when the tree's keys outnumber the table's estimate (as a removal that rolled back leaves it): another
+ * tree's key another session held was waited for. `deleteAllInTree` reads the keys, then deletes each, in one transaction.
+ */
+const KEYS_OF =
+  "SELECT tree_key FROM agboss_execution_tree_keys WHERE tenant_id = ? AND root_execution_id = ?";
+const DELETE_KEY =
+  "DELETE FROM agboss_execution_tree_keys WHERE tenant_id = ? AND root_execution_id = ? AND tree_key = ?";
+
+const KeyRow = z.object({ tree_key: z.string() });
 
 const isDuplicateEntry = (error: unknown): boolean =>
   Reflect.get(Object(error), "errno") === DUPLICATE_ENTRY;
@@ -98,11 +111,11 @@ export class MySqlExecutionTreeRepository extends ExecutionTreeRepository {
     return TreeValue.parse(valueOfJson("execution tree key", text, { key, ...tree }));
   }
 
-  async deleteAllInTree(tree: ExecutionTree): Promise<void> {
-    await changesOf(
-      this.connection.pool,
-      "DELETE FROM agboss_execution_tree_keys WHERE tenant_id = ? AND root_execution_id = ?",
-      [tree.tenantId, tree.rootExecutionId],
-    );
+  deleteAllInTree(tree: ExecutionTree): Promise<void> {
+    const of = [tree.tenantId, tree.rootExecutionId];
+    return this.connection.pool.inTransaction(async (client) => {
+      for (const row of await rowsOf(client, KEYS_OF, of))
+        await changesOf(client, DELETE_KEY, [...of, KeyRow.parse(row).tree_key]);
+    });
   }
 }

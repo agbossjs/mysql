@@ -1,6 +1,5 @@
 import { Injectable, type StoreDescriptor } from "@agboss/core";
 import {
-  DIRECT_MESSAGE_CLAIM,
   A2ADirectMessageRepository,
   A2ADirectMessageState,
   type A2ADirectMessageAttempt,
@@ -13,14 +12,14 @@ import {
 import { MySqlConnection } from "../connection/mysql-connection.js";
 import { changesOf, rowsOf } from "../connection/query.js";
 import { assertNotBlocked } from "./erasure/erasure-claim.js";
+import { underClaimLock } from "./erasure/erasure-locks.js";
 import { MESSAGE_KEY, messageKeyOf } from "./a2a-tasks/a2a-task-rows.js";
 import { checkedLimit, directMessageOf } from "./a2a-direct-messages/a2a-direct-message-rows.js";
 import {
   directMessageAt,
-  freedClaims,
-  inKeys,
   savedDirectOnce,
 } from "./a2a-direct-messages/a2a-direct-message-statements.js";
+import { freedClaims, removedExpired } from "./a2a-direct-messages/a2a-direct-message-sweep.js";
 import { jsonOf } from "./rows.js";
 import type { DataMap } from "@agboss/core";
 import { A2A_DIRECT_MESSAGE_DATA_MAP } from "./data-maps/service-maps.js";
@@ -71,7 +70,8 @@ const READ_ROW = `SELECT * FROM agboss_a2a_direct_messages WHERE ${MESSAGE_KEY}`
  *   one changes the row; a completed reply never changes.
  * - `deleteExpired` is one transaction: the oldest completed rows before the cutoff — never one in
  *   flight, a live attempt's (agbossjs/agboss#860 D2) — locked, deleted, then the claims left
- *   without a row, locked `FOR UPDATE` before they are deleted.
+ *   without a row, locked `FOR UPDATE` before they are deleted; every lock and removal by one row's
+ *   whole key, so the sweep never waits for a row it does not remove (`a2a-direct-message-sweep.ts`).
  *
  * Times are the caller's (the application's `Clock`), as epoch ms parameters. Listed in
  * `@Application({ providers })` beside `MySqlA2ATaskRepository`, with a `MySqlDriver` database.
@@ -96,7 +96,7 @@ export class MySqlA2ADirectMessageRepository extends A2ADirectMessageRepository 
 
   saveIfAbsent(message: NewA2ADirectMessage): Promise<A2ADirectMessageSave> {
     const saved = savedOf(message);
-    return this.connection.pool.inTransaction(async (client) => {
+    return underClaimLock(this.connection.pool, message.tenantId, async (client) => {
       await assertNotBlocked(client, {
         tenantId: message.tenantId,
         ownerId: message.ownerId,
@@ -212,32 +212,8 @@ export class MySqlA2ADirectMessageRepository extends A2ADirectMessageRepository 
     return this.connection.pool.inLongTransaction(async (client) => {
       let removed = 0;
       for (const [endpoint, cutoff] of cutoffsByEndpoint) {
-        const rows = await rowsOf(
-          client,
-          `SELECT * FROM agboss_a2a_direct_messages
-           WHERE endpoint = ? AND state = ? AND completed_at < ?
-           ORDER BY completed_at, tenant_id, owner_id, message_id LIMIT ? FOR UPDATE`,
-          [endpoint, A2ADirectMessageState.Completed, cutoff.getTime(), page],
-        );
-        const gone = rows.map(directMessageOf);
-        if (gone.length > 0) {
-          const keys = inKeys(gone.map(messageKeyOf));
-          await changesOf(
-            client,
-            `DELETE FROM agboss_a2a_direct_messages WHERE ${keys.sql}`,
-            keys.values,
-          );
-          await changesOf(
-            client,
-            `DELETE FROM agboss_a2a_messages WHERE ${keys.sql} AND task_id = ? AND NOT EXISTS (
-               SELECT 1 FROM agboss_a2a_direct_messages d WHERE d.tenant_id = agboss_a2a_messages.tenant_id
-                 AND d.owner_id = agboss_a2a_messages.owner_id
-                 AND d.message_id = agboss_a2a_messages.message_id)`,
-            [...keys.values, DIRECT_MESSAGE_CLAIM],
-          );
-        }
+        removed += await removedExpired(client, endpoint, cutoff, page);
         await freedClaims(client, endpoint, cutoff, page);
-        removed += gone.length;
       }
       return removed;
     });

@@ -25,6 +25,7 @@ import { assertKeyAtEntry } from "./key-entry.js";
 import { callsPageOf } from "./mysql-outbound-call-pages.js";
 import { leaseStateIn } from "./outbound-calls/lease-state.js";
 import { foundRowOf } from "./outbound-calls/outbound-call-lookup.js";
+import { removedExpiredCalls } from "./outbound-calls/outbound-call-retention.js";
 import {
   callRecordOf,
   changedRecordOf,
@@ -184,12 +185,9 @@ export class MySqlOutboundCallRepository extends OutboundCallRepository {
    * or still pending) is never removed. How many went.
    */
   deleteExpired(now: Date): Promise<number> {
+    // each call by its id, its expiry read again on the locked row (`outbound-call-retention.ts`, agbossjs/mysql#4)
     return this.connection.pool.inLongTransaction((session) =>
-      changesOf(
-        session,
-        "DELETE FROM agboss_outbound_calls WHERE expires_at IS NOT NULL AND expires_at <= ?",
-        [now.getTime()],
-      ),
+      removedExpiredCalls(session, now.getTime()),
     );
   }
 

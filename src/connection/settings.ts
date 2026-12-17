@@ -22,6 +22,20 @@ export const DEFAULT_COMMAND_TIMEOUT = 10_000;
  */
 export const LONG_COMMAND_TIMEOUT = 300_000;
 
+/**
+ * How long a session may sit idle when the driver gives no `idleInTransactionTimeout`
+ * (agbossjs/mysql#4, agbossjs/agboss#928, #909), in ms: the server ends a session that sent nothing
+ * for that long (`wait_timeout`, whole seconds, rounded up) and rolls its transaction back, freeing
+ * its row locks. MySQL has no bound of a session idle inside a transaction alone (PostgreSQL's
+ * `idle_in_transaction_session_timeout`): a frozen or abandoned lease holder inside a fencing
+ * transaction would hold the lease row's lock until its TCP connection died, and `requestCancel` and
+ * a takeover wait on that row (`app.cancel` is bounded at 15 s), so the default is 10 s, not the
+ * lease. A fenced work that idles longer between its statements is ended: its COMMIT's answer is
+ * lost (`StoreError.OutcomeUnknown`) and the tree is handed over. An idle connection of the pool is
+ * ended by the same bound and opened again when it is next needed.
+ */
+export const DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT = 10_000;
+
 /** The range of a command timeout, in ms. */
 export const MIN_COMMAND_TIMEOUT = 100;
 export const MAX_COMMAND_TIMEOUT = 30_000;
@@ -53,6 +67,12 @@ export interface MySqlConnectionSettings {
    * `StoreError.CallTimeout`, its outcome unknown.
    */
   readonly commandTimeout?: number;
+  /**
+   * How long a session may sit idle, inside a transaction or not, in ms (agbossjs/mysql#4; default
+   * `DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT`, 10 000; 100 to 30 000): the server's `wait_timeout`, whole
+   * seconds, rounded up.
+   */
+  readonly idleInTransactionTimeout?: number;
   /** What the start does with the schema (default `SchemaSetup.Check`). */
   readonly schemaSetup?: SchemaSetup;
   /**

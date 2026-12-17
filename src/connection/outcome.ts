@@ -9,10 +9,16 @@ import type { Milliseconds } from "@agboss/core/units";
  * - a command timeout — the client's own (mysql2's `timeout`, `PROTOCOL_SEQUENCE_TIMEOUT`), the
  *   server's lock wait (`ER_LOCK_WAIT_TIMEOUT`, 1205) or read bound (`max_execution_time`, 3024) —
  *   is `StoreError.CallTimeout` (source `Command`), whatever the statement;
- * - a COMMIT, or a write outside a transaction, is known failed only when the server answered with
- *   an error of the statement (a non-fatal error carrying a server `errno`, not one of the errors
- *   that leave the commit itself in doubt); any other error — the connection lost, a socket error,
- *   a fatal protocol error — is `StoreError.OutcomeUnknown` (source `Transport`);
+ * - a COMMIT, or a write outside a transaction, is known failed only when the server answered an
+ *   error that proves the statement had no effect (agbossjs/mysql#4, agbossjs/agboss#1017 23c): a
+ *   non-fatal error of a server `errno` whose SQLSTATE class is a refusal of the statement itself —
+ *   21 cardinality, 22 data, 23 integrity (a duplicate key), 25 transaction state, 40 rolled back (a
+ *   deadlock), 42 syntax or access, 44 check option — or a CHECK constraint (`ER_CHECK_CONSTRAINT_VIOLATED`,
+ *   3819, of the generic class HY000). Anything else — the connection lost, a socket error, a fatal
+ *   protocol error, an error of the generic class HY000 (`ER_ERROR_DURING_COMMIT`, a proxy's
+ *   "backend lost" after it forwarded the COMMIT) or 08S01 (the network) — is
+ *   `StoreError.OutcomeUnknown` (source `Transport`): a whitelist, so an answer nobody foresaw never
+ *   undoes a write that committed;
  * - any error of a statement inside a transaction before its COMMIT (the transaction is rolled
  *   back), or of a read: known, as it is.
  */
@@ -23,12 +29,11 @@ const TIMEOUT_ERRNOS: ReadonlySet<unknown> = new Set<unknown>([1205, 3024]);
 /** mysql2's client-side timeout of a query. */
 const CLIENT_TIMEOUT_CODE = "PROTOCOL_SEQUENCE_TIMEOUT";
 
-/**
- * Server errors that do not prove a COMMIT did not happen: `ER_ERROR_DURING_COMMIT` (1180),
- * `ER_ERROR_DURING_ROLLBACK` (1181), and the client's "server gone" pair (2006, 2013) — mysql2
- * marks those fatal too.
- */
-const DOUBTFUL_ERRNOS: ReadonlySet<unknown> = new Set<unknown>([1180, 1181, 2006, 2013]);
+/** The SQLSTATE classes of a server's refusal of the statement itself: proof it had no effect. */
+const REFUSAL_CLASSES: ReadonlySet<string> = new Set(["21", "22", "23", "25", "40", "42", "44"]);
+
+/** Refusals of the generic class HY000 that still prove no effect: a CHECK constraint (3819). */
+const REFUSAL_ERRNOS: ReadonlySet<unknown> = new Set<unknown>([3819]);
 
 const propertyOf = (error: unknown, name: string): unknown =>
   error instanceof Error ? Reflect.get(error, name) : undefined;
@@ -45,20 +50,28 @@ export const isClientTimeout = (error: unknown): boolean =>
 /** Whether the server answered `error` for the statement itself: proof it had no effect. */
 export function isServerAnswer(error: unknown): boolean {
   const errno = propertyOf(error, "errno");
-  return (
-    propertyOf(error, "fatal") !== true &&
-    typeof errno === "number" &&
-    errno >= 1000 &&
-    !DOUBTFUL_ERRNOS.has(errno) &&
-    typeof propertyOf(error, "sqlState") === "string"
-  );
+  const sqlState = propertyOf(error, "sqlState");
+  if (propertyOf(error, "fatal") === true || typeof errno !== "number") return false;
+  if (REFUSAL_ERRNOS.has(errno)) return true;
+  return typeof sqlState === "string" && REFUSAL_CLASSES.has(sqlState.slice(0, 2));
 }
+
+/**
+ * The server's notice that it ended the session for inactivity (`ER_CLIENT_INTERACTION_TIMEOUT`,
+ * 4031, the idle bound): sent before the statement that reads it, which the server never ran.
+ */
+const ER_CLIENT_INTERACTION_TIMEOUT = 4031;
+
+/** Whether `error` proves its statement never reached a live session: the server had ended it before. */
+export const isEndedBefore = (error: unknown): boolean =>
+  propertyOf(error, "errno") === ER_CLIENT_INTERACTION_TIMEOUT;
 
 /** Whether the connection is past use after `error` (lost, stuck or of unknown state). */
 export const isLostConnection = (error: unknown): boolean =>
   propertyOf(error, "fatal") === true ||
   isClientTimeout(error) ||
   isClientTimeout(propertyOf(error, "cause")) ||
+  isEndedBefore(error) ||
   error instanceof StoreError.OutcomeUnknown;
 
 /** A statement that is not a write: a read, or a session command with no effect on the data. */

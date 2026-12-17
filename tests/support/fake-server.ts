@@ -10,6 +10,8 @@ export interface FakeServer {
   readonly url: string;
   /** The statements the server was sent, in order. */
   readonly statements: readonly string[];
+  /** How many client connections are open now. */
+  readonly open: number;
   close(): Promise<void>;
 }
 
@@ -27,9 +29,21 @@ const VERSION_COLUMN = {
   decimals: 0,
 };
 
-export async function fakeServer(version: string): Promise<FakeServer> {
+/** A statement the server answers with an error instead of an OK: `match`ed by its text, `errno` the error's number. */
+export interface FakeFailure {
+  readonly match: RegExp;
+  readonly errno: number;
+  readonly message: string;
+}
+
+export async function fakeServer(version: string, failure?: FakeFailure): Promise<FakeServer> {
   const statements: string[] = [];
+  let open = 0;
   const server = mysql.createServer((connection) => {
+    open += 1;
+    (Reflect.get(connection, "stream") as NodeJS.EventEmitter).once("close", () => {
+      open -= 1;
+    });
     connection.serverHandshake({
       protocolVersion: 10,
       serverVersion: version,
@@ -45,6 +59,8 @@ export async function fakeServer(version: string): Promise<FakeServer> {
       statements.push(sql);
       if (/VERSION\(\)/iu.test(sql))
         connection.writeTextResult([{ version }], [VERSION_COLUMN] as never);
+      else if (failure?.match.test(sql) === true)
+        connection.writeError({ code: failure.errno, message: failure.message });
       else connection.writeOk();
     });
     connection.on("error", () => undefined);
@@ -60,6 +76,9 @@ export async function fakeServer(version: string): Promise<FakeServer> {
   return {
     url: `mysql://root:pw@127.0.0.1:${String(port)}/app`,
     statements,
+    get open() {
+      return open;
+    },
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => {

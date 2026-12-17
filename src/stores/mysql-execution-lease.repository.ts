@@ -16,7 +16,7 @@ import {
   takenLease,
   yieldedLease,
 } from "./leases/lease-takes.js";
-import { MySqlErasureLeases } from "./mysql-erasure-leases.repository.js";
+import { MySqlSteerLeases } from "./mysql-steer-leases.repository.js";
 import { storeNowOf } from "./store-time.js";
 import type { DataMap } from "@agboss/core";
 import { EXECUTION_LEASE_DATA_MAP } from "./data-maps/lease-maps.js";
@@ -30,12 +30,12 @@ import { erasingOn } from "./erasure/erase-by-map.js";
  * takeover never wins it; `release` and `retire` are one `UPDATE` matching the holder and the token.
  * Times are the database's (agbossjs/agboss#533: `SYSDATE(3)` read after the row's lock; a test's
  * clock when one is injected), and every take and renewal answers the time the lease has left. The
- * marks, the framework hold, the cluster mirror and the erasure state are its bases'
- * (`MySqlLeaseMarks`, `MySqlErasureLeases`). Listed in `@Application({ providers })` with
+ * marks, the framework hold, the cluster mirror, the erasure state and the pending steer are its
+ * bases' (`MySqlLeaseMarks`, `MySqlErasureLeases`, `MySqlSteerLeases`). Listed in `@Application({ providers })` with
  * `MySqlConnection`; a lost connection rejects the call, and the core's holder hands the tree over.
  */
 @Injectable({ deps: [MySqlConnection, StoreClock, ApplicationContext], effect: "writes-db" })
-export class MySqlExecutionLeaseRepository extends MySqlErasureLeases {
+export class MySqlExecutionLeaseRepository extends MySqlSteerLeases {
   /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
   static readonly dataMap: DataMap = EXECUTION_LEASE_DATA_MAP;
 

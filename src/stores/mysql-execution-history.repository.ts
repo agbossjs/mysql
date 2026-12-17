@@ -4,6 +4,7 @@ import {
   type ExecutionAnomalyMark,
   type ExecutionFeedbackEntry,
   type ExecutionHistoryRecord,
+  type ExecutionSteerEntry,
 } from "@agboss/core";
 import {
   historyCursorOf,
@@ -15,7 +16,8 @@ import { MySqlConnection } from "../connection/mysql-connection.js";
 import { changesOf, rowsOf, type Parameters } from "../connection/query.js";
 import { historyRecordOf } from "./history/history-rows.js";
 import { searchStatementOf } from "./history/history-search.js";
-import { DELETE_EXPIRED, DELETE_RUNNING, seedParametersOf } from "./history/history-statements.js";
+import { recordedHistorySteer } from "./history/history-steers.js";
+import { DELETE_RUNNING, removedExpired, seedParametersOf } from "./history/history-statements.js";
 import {
   appendFeedbackTo,
   compactBatch,
@@ -43,8 +45,8 @@ const COMPACTION_BATCH = 200;
  * hash), status, the counts of its feedback and anomaly marks. A `Running` header row is written by
  * the first step's save. `query` is a keyset over `(started_at, tenant_id, execution_id)`, by code
  * point, with its filters in SQL on composite indexes: no `OFFSET`. `save` seeds and locks the row,
- * then keeps the stored row's feedback, anomalies and first start (Decision 99); `appendFeedback`
- * and `markAnomaly` lock the row and write the record back; `compactPayloadsBefore` locks its
+ * then keeps the stored row's feedback, anomalies, directives and first start (Decision 99);
+ * `appendFeedback`, `markAnomaly` and `recordSteer` lock the row and write the record back; `compactPayloadsBefore` locks its
  * candidates (`FOR UPDATE SKIP LOCKED`) and rewrites each in the transaction that read it, so
  * feedback is never lost to a save or a compaction, in either order of each race. Every statement
  * runs at `READ COMMITTED`. Listed in `@Application({ providers })`.
@@ -90,6 +92,13 @@ export class MySqlExecutionHistoryRepository extends ExecutionHistoryRepository 
   markAnomaly(tenantId: string, executionId: string, mark: ExecutionAnomalyMark): Promise<boolean> {
     return this.connection.pool.inTransaction((client) =>
       markAnomalyOn(client, tenantId, executionId, mark),
+    );
+  }
+
+  /** Merges an operator's directive by its `steerId` into the row, locked (agbossjs/agboss#1529). */
+  recordSteer(tenantId: string, executionId: string, entry: ExecutionSteerEntry): Promise<boolean> {
+    return this.connection.pool.inTransaction((client) =>
+      recordedHistorySteer(client, { tenantId, executionId }, entry),
     );
   }
 
@@ -154,10 +163,14 @@ export class MySqlExecutionHistoryRepository extends ExecutionHistoryRepository 
         };
   }
 
-  /** Removes the ended records that ended before `cutoff`; how many went (a running row has no end). */
+  /**
+   * Removes the ended records that ended before `cutoff`; how many went (a running row has no end). One
+   * transaction; each candidate removed by its whole primary key, so the sweep never waits for a record it
+   * does not remove (`removedExpired`).
+   */
   deleteExpired(cutoff: Date): Promise<number> {
     return this.connection.pool.inLongTransaction((client) =>
-      changesOf(client, DELETE_EXPIRED, [cutoff.getTime()]),
+      removedExpired(client, cutoff.getTime()),
     );
   }
 

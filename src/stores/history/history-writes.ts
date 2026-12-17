@@ -41,6 +41,7 @@ const Kept = z.object({
   startedAt: z.string().optional(),
   feedback: z.array(z.unknown()).optional(),
   anomalies: z.array(z.unknown()).optional(),
+  steers: z.array(z.unknown()).optional(),
 });
 
 const LockedRow = z.object({ record: z.string() });
@@ -55,7 +56,7 @@ const ids = (tenantId: string, executionId: string): Readonly<Record<string, str
 });
 
 /** The locked row's record as a whole object; `undefined` when there is no such row. */
-async function lockedRecordOf(
+export async function lockedRecordOf(
   client: Queryable,
   tenantId: string,
   executionId: string,
@@ -69,8 +70,10 @@ async function lockedRecordOf(
 /**
  * The save, in the caller's transaction: the erased-tree fence first, then the row seeded and
  * locked (written as given when it is new), then — the record is the incoming one, but the stored
- * row's `startedAt`, `feedback` and `anomalies` stay (Decision 99), so the keyset position of a row
- * never moves and feedback appended while the execution ran survives the save that ends it.
+ * row's `startedAt`, `feedback`, `anomalies` and operators' directives (`steers`, agbossjs/agboss#1529)
+ * stay (Decision 99), so the keyset position of a row never moves and feedback appended while the
+ * execution ran survives the save that ends it. `actor_ids` are the ids the merged record names: a
+ * kept directive's actor too, so an anonymisation still finds the row by it.
  */
 export async function saveRecord(
   client: Queryable,
@@ -83,12 +86,8 @@ export async function saveRecord(
   await changesOf(client, SEED, parameters);
   const stored = await lockedRecordOf(client, record.tenantId, record.executionId);
   const kept = Kept.parse(stored ?? {});
-  const merged = {
-    ...record,
-    ...(kept.startedAt === undefined ? {} : { startedAt: kept.startedAt }),
-    ...(kept.feedback === undefined ? {} : { feedback: kept.feedback }),
-    ...(kept.anomalies === undefined ? {} : { anomalies: kept.anomalies }),
-  };
+  // the fields the stored row has (zod leaves a missing optional field out)
+  const merged = { ...record, ...kept };
   await changesOf(client, WRITE_SAVED, [
     record.threadId,
     record.endedAt === undefined ? null : new Date(record.endedAt).getTime(),
@@ -97,7 +96,7 @@ export async function saveRecord(
     record.status,
     record.payloadCompacted === true ? 1 : 0,
     jsonOf(merged),
-    jsonOf(guarded.ids),
+    jsonOf(actorIdsOf(ActorShape.History, merged)),
     record.tenantId,
     record.executionId,
   ]);

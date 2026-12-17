@@ -1,6 +1,7 @@
 import { ExecutionHistoryStatus, type ExecutionHistoryRecord } from "@agboss/core";
 import { routeSignatureOf, startedMillisecondsOf } from "@agboss/core/stores";
-import type { Parameters } from "../../connection/query.js";
+import { z } from "zod";
+import { changesOf, rowsOf, type Parameters, type Queryable } from "../../connection/query.js";
 import { jsonOf } from "../rows.js";
 
 /**
@@ -72,9 +73,42 @@ export const WRITE_COMPACTED = `UPDATE agboss_execution_history SET record = ?, 
 export const DELETE_RUNNING = `DELETE FROM agboss_execution_history
   WHERE tenant_id = ? AND execution_id = ? AND status = '${ExecutionHistoryStatus.Running}'`;
 
-/** The ended rows that ended before the cutoff, removed (a running row has no end). */
-export const DELETE_EXPIRED =
-  "DELETE FROM agboss_execution_history WHERE ended_at IS NOT NULL AND ended_at < ?";
+/** What the sweep removes: the rows that ended before the cutoff (a running row has no end). */
+const EXPIRED = "ended_at IS NOT NULL AND ended_at < ?";
+
+/** How many candidates one read of the sweep names. */
+const EXPIRED_PAGE = 200;
+
+/** At most `?` candidates, the oldest end first: read without a lock. */
+const EXPIRED_KEYS = `SELECT tenant_id, execution_id FROM agboss_execution_history WHERE ${EXPIRED}
+  ORDER BY ended_at, tenant_id, execution_id LIMIT ?`;
+
+/**
+ * One candidate removed by its whole primary key while it is still expired (a save may have moved its end
+ * meanwhile): a locking range on `ended_at` locks the row past its end — the oldest record not expired — and a
+ * range that is most of the table is a scan of it, so the sweep waited for a live record another session held
+ * (agbossjs/mysql#4).
+ */
+const DELETE_EXPIRED = `DELETE FROM agboss_execution_history WHERE tenant_id = ? AND execution_id = ? AND ${EXPIRED}`;
+
+const KeyRow = z.object({ tenant_id: z.string(), execution_id: z.string() });
+
+/**
+ * Removes the rows that ended before `cutoff`, in the caller's transaction, a page of candidates at a time;
+ * how many went. A candidate removed is gone from the next read, and one the re-check keeps no longer
+ * matches it: a short page is the last.
+ */
+export async function removedExpired(client: Queryable, cutoff: number): Promise<number> {
+  let removed = 0;
+  for (;;) {
+    const page = await rowsOf(client, EXPIRED_KEYS, [cutoff, EXPIRED_PAGE]);
+    for (const row of page) {
+      const key = KeyRow.parse(row);
+      removed += await changesOf(client, DELETE_EXPIRED, [key.tenant_id, key.execution_id, cutoff]);
+    }
+    if (page.length < EXPIRED_PAGE) return removed;
+  }
+}
 
 /**
  * The seed's parameters, in the order of `SEED`: the record as it is, its start in milliseconds (a

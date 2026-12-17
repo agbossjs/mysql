@@ -9,7 +9,8 @@ import {
   type StoreErasure,
 } from "@agboss/core";
 import type { MySqlPool } from "../../connection/pool.js";
-import { changesOf, type Queryable } from "../../connection/query.js";
+import { z } from "zod";
+import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
 import { CHILDREN, reachOf, wheresOf, type Reach, type Where } from "./erase-select.js";
 
 /**
@@ -62,18 +63,103 @@ const untouched = (collection: DataMapCollection): string =>
         .map((column) => `${column} IS NOT NULL`)
         .join(" OR ")})`;
 
-/** Applies one collection's action to the rows `where` selects; the number of rows it touched. */
-function applied(
+const ColumnRows = z.array(z.object({ name: z.string() }));
+
+/**
+ * The columns of a table's primary key, in order, from the schema: the table's name is written in the statement, so the
+ * session reads it under the configured prefix as every `agboss_` name. A table without one is refused — its rows could
+ * not be named one by one, and an erasure never leaves a row behind unsaid.
+ */
+async function primaryKeyOf(database: Queryable, name: string): Promise<readonly string[]> {
+  const rows = await rowsOf(
+    database,
+    `SELECT COLUMN_NAME AS name FROM information_schema.KEY_COLUMN_USAGE
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${name}' AND CONSTRAINT_NAME = 'PRIMARY'
+     ORDER BY ORDINAL_POSITION`,
+  );
+  const key = ColumnRows.parse(rows).map((row) => row.name);
+  if (key.length === 0)
+    throw new Error(`${name} has no primary key: its rows cannot be erased one by one`);
+  return key;
+}
+
+/** The lock a selected row is held under until the transaction ends; a constant of its own. */
+const ROW_LOCK = "FOR UPDATE";
+
+/** The lock of the parent row a child hangs on, read before the child's own: a constant of its own. */
+const PARENT_LOCK = "FOR SHARE";
+
+/** The statements of one collection's action over one selection, every lock and write by one row's key. */
+interface RowStatements {
+  /** The selected rows' keys (and a child's link to its parent), read without a lock. */
+  readonly selected: string;
+  readonly columns: readonly string[];
+  readonly key: readonly string[];
+  /** A child's parent row locked by the link, shared: its writer is waited for, as the selection's read of it was. */
+  readonly parent?: { readonly sql: string; readonly columns: readonly string[] };
+  /** The row locked by its key while the selection still reaches it. */
+  readonly lock: string;
+  readonly write: string;
+}
+
+function statementsOf(
+  name: string,
+  collection: DataMapCollection,
+  key: readonly string[],
+  where: Where,
+): RowStatements {
+  const filter = collection.erasure === ErasureAction.Delete ? "" : untouched(collection);
+  const byKey = key.map((column) => `${column} = ?`).join(" AND ");
+  const link = CHILDREN[name];
+  const columns = [...new Set([...key, ...(link?.columns ?? [])])];
+  return {
+    selected: `SELECT ${columns.join(", ")} FROM ${name} WHERE ${where.sql}${filter}`,
+    columns,
+    key,
+    ...(link === undefined
+      ? {}
+      : {
+          parent: {
+            sql: `SELECT 1 AS one FROM ${link.parent}
+              WHERE ${link.parentColumns.map((column) => `${column} = ?`).join(" AND ")} ${PARENT_LOCK}`,
+            columns: link.columns,
+          },
+        }),
+    lock: `SELECT 1 AS one FROM ${name} WHERE ${byKey} AND ${where.sql}${filter} ${ROW_LOCK}`,
+    write:
+      collection.erasure === ErasureAction.Delete
+        ? `DELETE FROM ${name} WHERE ${byKey}`
+        : `UPDATE ${name} SET ${setOf(name, collection)} WHERE ${byKey}${filter}`,
+  };
+}
+
+/**
+ * Applies one collection's action to the rows `where` selects; the number of rows it touched. Every lock and every write
+ * names one row by its key (agbossjs/mysql#4): a `DELETE` or an `UPDATE` by the scope's keys locks (and waits for)
+ * every row it scans — on MySQL 8.4 a scan of the table once the scope's rows are a large share of it — and a child's
+ * selection through its parent read every parent row it reached under a shared lock: another tree's or another owner's
+ * row another session held was waited for. The selected rows are read without a lock; a child's parent row is locked
+ * shared by its link, then the row by its key with its selection read again on it (a locking read's subqueries take no
+ * lock), then it is deleted or updated by its key.
+ */
+async function applied(
   database: Queryable,
   action: { readonly name: string; readonly collection: DataMapCollection },
   where: Where,
 ): Promise<number> {
   const { name, collection } = action;
-  const sql =
-    collection.erasure === ErasureAction.Delete
-      ? `DELETE FROM ${name} WHERE ${where.sql}`
-      : `UPDATE ${name} SET ${setOf(name, collection)} WHERE ${where.sql}${untouched(collection)}`;
-  return changesOf(database, sql, where.values);
+  const statements = statementsOf(name, collection, await primaryKeyOf(database, name), where);
+  const valuesOf = (row: unknown, columns: readonly string[]): unknown[] =>
+    columns.map((column): unknown => Reflect.get(Object(row), column));
+  let count = 0;
+  for (const row of await rowsOf(database, statements.selected, where.values)) {
+    if (statements.parent !== undefined)
+      await rowsOf(database, statements.parent.sql, valuesOf(row, statements.parent.columns));
+    const values = valuesOf(row, statements.key);
+    const locked = await firstRowOf(database, statements.lock, [...values, ...where.values]);
+    if (locked !== undefined) count += await changesOf(database, statements.write, values);
+  }
+  return count;
 }
 
 /** The rank a collection is erased in: the rows that hang on others first, the thread last. */

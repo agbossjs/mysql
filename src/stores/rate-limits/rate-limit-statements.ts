@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { changesOf, firstRowOf, type Queryable } from "../../connection/query.js";
-import { Num } from "../rows.js";
+import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
+import { Num, Whole } from "../rows.js";
 
 /**
  * The statements of `MySqlRateLimitRepository` (agbossjs/agboss#483). Every time is the framework
@@ -32,8 +32,25 @@ export async function lockKey(client: Queryable, key: string): Promise<void> {
   await changesOf(client, LOCK_KEY, [key]);
 }
 
-/** Sweeps the key's expired slots (`expires_at <= now`). */
-const SWEEP_SLOTS = `DELETE FROM agboss_rate_limit_slots WHERE expires_at <= ? ${OWN_SLOTS}`;
+/** The key's expired slots (`expires_at <= now`), read without a lock: under the key's lock no slot of it is taken. */
+const EXPIRED_SLOTS = `SELECT slot_id FROM agboss_rate_limit_slots WHERE expires_at <= ? ${OWN_SLOTS}
+  ORDER BY expires_at, slot_id`;
+
+/**
+ * One expired slot swept by its whole primary key, while it is still expired (a `renew` may have extended it
+ * meanwhile): a locking range (`slot_key = ? AND expires_at <= ?`) locks the row past its end — the key's first
+ * valid slot, or another key's first slot — and a range that is most of the table is a scan of it, so the sweep
+ * waited for a slot another instance's `acquire`, `renew` or `release` held (agbossjs/mysql#4).
+ */
+const SWEEP_SLOT = `DELETE FROM agboss_rate_limit_slots ${OF_SLOT} AND expires_at <= ?`;
+
+const SlotRow = z.object({ slot_id: z.string() });
+
+/** Sweeps the key's expired slots, each by its key. */
+async function sweepSlots(client: Queryable, key: string, now: number): Promise<void> {
+  for (const row of await rowsOf(client, EXPIRED_SLOTS, [now, key]))
+    await changesOf(client, SWEEP_SLOT, [SlotRow.parse(row).slot_id, now]);
+}
 
 /** How many slots of the key are valid (`expires_at > now`). */
 const VALID_SLOTS = `SELECT COUNT(*) AS valid FROM agboss_rate_limit_slots
@@ -62,7 +79,7 @@ export async function tookSlot(
   maxSlots: number,
   now: number,
 ): Promise<boolean> {
-  await changesOf(client, SWEEP_SLOTS, [now, slot.key]);
+  await sweepSlots(client, slot.key, now);
   const { valid } = Valid.parse(await firstRowOf(client, VALID_SLOTS, [slot.key, now]));
   if (valid >= maxSlots) return false;
   await changesOf(client, INSERT_SLOT, [
@@ -100,13 +117,24 @@ export async function windowTotal(
   return Total.parse(row).total ?? 0;
 }
 
-/** Forgets the key's buckets at or before `since`: they left the window. */
-export const forgetBefore = (client: Queryable, key: string, since: number): Promise<number> =>
-  changesOf(
-    client,
-    `DELETE FROM agboss_rate_limit_window_buckets WHERE counted_at <= ? ${OWN_BUCKETS}`,
-    [since, key],
-  );
+/** The key's buckets at or before `since`, read without a lock: under the key's lock none of it is counted. */
+const LEFT_BUCKETS = `SELECT counted_at FROM agboss_rate_limit_window_buckets WHERE counted_at <= ? ${OWN_BUCKETS}
+  ORDER BY counted_at`;
+
+/**
+ * One bucket forgotten by its whole primary key: a locking range (`window_key = ? AND counted_at <= ?`) locks
+ * the row past its end — the key's first bucket in the window, or another key's first bucket — so the count of
+ * one key waited for another key's count in flight (agbossjs/mysql#4).
+ */
+const FORGET_BUCKET = `DELETE FROM agboss_rate_limit_window_buckets WHERE counted_at = ? ${OWN_BUCKETS}`;
+
+const BucketRow = z.object({ counted_at: Whole });
+
+/** Forgets the key's buckets at or before `since`, each by its key: they left the window. */
+export async function forgetBefore(client: Queryable, key: string, since: number): Promise<void> {
+  for (const row of await rowsOf(client, LEFT_BUCKETS, [since, key]))
+    await changesOf(client, FORGET_BUCKET, [BucketRow.parse(row).counted_at, key]);
+}
 
 /** Adds `amount` to the key's bucket of this Clock millisecond. */
 export const countInBucket = (

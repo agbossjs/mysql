@@ -8,6 +8,8 @@ import { MySqlConnection } from "../connection/mysql-connection.js";
 import { changesOf, firstRowOf } from "../connection/query.js";
 import { COLUMNS, KEY, keyOf, recordOf } from "./mesh-requests/mesh-request-rows.js";
 import { assertNotBlocked } from "./erasure/erasure-claim.js";
+import { underClaimLock } from "./erasure/erasure-locks.js";
+import { removedExpiredRequests } from "./mesh-requests/mesh-request-retention.js";
 import { savedIfAbsent } from "./mesh-requests/mesh-request-save.js";
 import { jsonOf } from "./rows.js";
 import type { DataMap } from "@agboss/core";
@@ -51,7 +53,7 @@ export class MySqlMeshRequestRepository extends MeshRequestRepository {
     // the tenant's erasure block is read in the write's own transaction (agbossjs/agboss#1471, D25)
     return savedIfAbsent(
       (work) =>
-        this.connection.pool.inTransaction(async (client) => {
+        underClaimLock(this.connection.pool, record.tenantId, async (client) => {
           await assertNotBlocked(client, { tenantId: record.tenantId });
           return work(client);
         }),
@@ -99,13 +101,9 @@ export class MySqlMeshRequestRepository extends MeshRequestRepository {
 
   /** Removes every request that expired at or before `now` and is answered or whose lease lapsed; how many went. */
   deleteExpired(now: Date): Promise<number> {
+    // each request by its key, its condition read again on the locked row (`mesh-request-retention.ts`, agbossjs/mysql#4)
     return this.connection.pool.inLongTransaction((client) =>
-      changesOf(
-        client,
-        `DELETE FROM agboss_mesh_requests
-         WHERE expires_at <= ? AND (response IS NOT NULL OR locked_until <= ?)`,
-        [now.getTime(), now.getTime()],
-      ),
+      removedExpiredRequests(client, now.getTime()),
     );
   }
 }

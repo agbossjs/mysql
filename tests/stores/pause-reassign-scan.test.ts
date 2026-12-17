@@ -71,7 +71,8 @@ describe("the unsent replacements scan", () => {
     const seen: string[] = [];
     let after: { at: Date; tenantId: string; pauseId: string } | undefined;
 
-    for (;;) {
+    // at most one page more than there are pauses: a scan that never moves past its keyset fails here, never loops
+    for (let pages = 0; pages <= ids.length + 1; pages += 1) {
       const [page] = await store().findPendingUnsentReassignedBefore(LATER, 1, after);
       if (page === undefined) break;
       seen.push(page.pauseId);

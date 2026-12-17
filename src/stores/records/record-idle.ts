@@ -94,6 +94,42 @@ async function runsOf(database: Queryable, thread: IdleThread): Promise<readonly
   return rows.map((row) => RunRow.parse(row).run_id);
 }
 
+/**
+ * The rows the thread's removal deletes, each by its whole primary key (agbossjs/agboss#939): a `DELETE` locks
+ * (and waits for) every row it scans, and by a prefix of a key or a list of runs the optimizer answers with a
+ * scan of the table, or a range that locks the row past its end — another thread's row another session holds.
+ * Which rows are the thread's is read without a lock: no record or summary of the thread is written while its row
+ * is held (`LOCK_IDLE`: their writers lock it, or check it by their foreign key). An answer is not written under
+ * the thread's row, but every run it names ended: one saved after the read stays, as one saved after a single
+ * `DELETE` of the runs' answers did.
+ */
+const ANSWERS_OF = (
+  runs: number,
+): string => `SELECT root_execution_id, step_key FROM agboss_pause_answers
+  WHERE tenant_id = ? AND root_execution_id IN (${marksOf(runs)})`;
+const DELETE_ANSWER =
+  "DELETE FROM agboss_pause_answers WHERE tenant_id = ? AND root_execution_id = ? AND step_key = ?";
+const IDS_OF = (table: string): string =>
+  `SELECT id FROM ${table} WHERE tenant_id = ? AND thread_id = ?`;
+const DELETE_ONE = (table: string): string =>
+  `DELETE FROM ${table} WHERE id = ? AND tenant_id = ? AND thread_id = ?`;
+
+const AnswerKey = z.object({ root_execution_id: z.string(), step_key: z.string() });
+const IdRow = z.object({ id: z.string() });
+
+/** The pause answers of the thread's runs, one by one. */
+async function deleteAnswersOf(
+  client: Queryable,
+  tenantId: string,
+  runs: readonly string[],
+): Promise<void> {
+  if (runs.length === 0) return;
+  for (const row of await rowsOf(client, ANSWERS_OF(runs.length), [tenantId, ...runs])) {
+    const key = AnswerKey.parse(row);
+    await changesOf(client, DELETE_ANSWER, [tenantId, key.root_execution_id, key.step_key]);
+  }
+}
+
 /** The thread's rows in every table, children first, in the caller's transaction. */
 async function deleteRowsOf(
   client: Queryable,
@@ -102,17 +138,10 @@ async function deleteRowsOf(
 ): Promise<void> {
   const { tenantId, threadId } = thread;
   await forgottenStatus(client, thread);
-  if (runs.length > 0)
-    await changesOf(
-      client,
-      `DELETE FROM agboss_pause_answers WHERE tenant_id = ? AND root_execution_id IN (${marksOf(runs.length)})`,
-      [tenantId, ...runs],
-    );
+  await deleteAnswersOf(client, tenantId, runs);
   for (const table of ["agboss_execution_summaries", "agboss_execution_records"])
-    await changesOf(client, `DELETE FROM ${table} WHERE tenant_id = ? AND thread_id = ?`, [
-      tenantId,
-      threadId,
-    ]);
+    for (const row of await rowsOf(client, IDS_OF(table), [tenantId, threadId]))
+      await changesOf(client, DELETE_ONE(table), [IdRow.parse(row).id, tenantId, threadId]);
   // a thread with an owner stays as a tombstone; one with none goes whole
   const kept = await changesOf(
     client,

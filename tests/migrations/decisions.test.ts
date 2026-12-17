@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MySqlMigrationChangedError, MySqlSchemaIncompatibleError } from "../../src/index.js";
-import { migrationsIn } from "../../src/migrations/files.js";
+import { migrationsIn, type MigrationFile } from "../../src/migrations/files.js";
 import {
   appliedVersionOf,
   assertHistoryOf,
@@ -18,14 +18,18 @@ import { takeLock } from "../../src/migrations/migration-lock.js";
  * demand (a `GET_LOCK` that answers `NULL`, a history row of no file).
  */
 
-const [BASELINE] = migrationsIn();
-if (BASELINE === undefined) throw new Error("the package has no migration");
+/** The package's baseline, read in a test: a broken reader fails the test, not the file's load. */
+function baseline(): MigrationFile {
+  const [first] = migrationsIn();
+  if (first === undefined) throw new Error("the package has no migration");
+  return first;
+}
 
 const row = (
   version: number,
   name: string,
   status = MigrationStatus.Applied,
-  checksum = BASELINE.checksum,
+  checksum = baseline().checksum,
 ): RecordedMigration => ({ version, name, checksum, status });
 
 /** Statements that answer `answer(sql)` and keep every statement asked. */
@@ -43,7 +47,7 @@ function scripted(answer: (sql: string) => readonly unknown[]): Statements & { s
 describe("the history against the files", () => {
   it("a row of no file of the package (version 0) is a changed history, never a crash", () => {
     expect(() => {
-      assertHistoryOf([BASELINE], [row(0, "ghost")]);
+      assertHistoryOf([baseline()], [row(0, "ghost")]);
     }).toThrow(MySqlMigrationChangedError);
   });
 
@@ -58,21 +62,21 @@ describe("the history against the files", () => {
       assertSameBaseline([], [row(1, "anything")]);
     }).not.toThrow();
     expect(() => {
-      assertSameBaseline([BASELINE], [row(2, "other")]);
+      assertSameBaseline([baseline()], [row(2, "other")]);
     }).not.toThrow();
     expect(() => {
-      assertSameBaseline([BASELINE], [row(1, BASELINE.name)]);
+      assertSameBaseline([baseline()], [row(1, baseline().name)]);
     }).not.toThrow();
     const refused = ((): unknown => {
       try {
-        assertSameBaseline([BASELINE], [row(1, "baseline_0_1_2")]);
+        assertSameBaseline([baseline()], [row(1, "baseline_0_1_2")]);
         return undefined;
       } catch (error) {
         return error;
       }
     })();
     expect(refused).toBeInstanceOf(MySqlSchemaIncompatibleError);
-    expect(refused).toMatchObject({ found: "baseline_0_1_2", expected: BASELINE.name });
+    expect(refused).toMatchObject({ found: "baseline_0_1_2", expected: baseline().name });
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { migrationsIn } from "../../src/migrations/files.js";
-import { migrationsFolder } from "../support/migrations.js";
+import { laterFile, migrationsFolder } from "../support/migrations.js";
 
 /**
  * The folder's listing order is the file system's (APFS sorts by name, ext4 by hash): the migrations
@@ -14,10 +14,10 @@ vi.mock("node:fs", async (original) => {
 describe("the package's migration files, listed out of order", () => {
   it("are applied by version, not in the order the folder lists them", () => {
     const folder = migrationsFolder({
-      "0002_second.sql": "SELECT 1;\n",
-      "0003_third.sql": "SELECT 1;\n",
+      [laterFile("next")]: "SELECT 1;\n",
+      [laterFile("after_it", 2)]: "SELECT 1;\n",
     });
 
-    expect(migrationsIn(folder).map((file) => file.version)).toEqual([1, 2, 3]);
+    expect(migrationsIn(folder).map((file) => file.version)).toEqual([1, 2, 3, 4]);
   });
 });
