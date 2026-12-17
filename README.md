@@ -1,6 +1,6 @@
 # @agboss/mysql
 
-**Version 0.1.3 · Released 2026-12-16 · Maintained by [Pavel Ravvich](https://github.com/PavelRavvich)** · [What changed in 0.1.3](https://github.com/agbossjs/mysql/blob/mysql-v0.1.3/CHANGELOG.md)
+**Version 0.1.3 · Released 2026-12-17 · Maintained by [Pavel Ravvich](https://github.com/PavelRavvich)** · [What changed in 0.1.3](https://github.com/agbossjs/mysql/blob/mysql-v0.1.3/CHANGELOG.md)
 
 ## What is @agboss/mysql?
 
