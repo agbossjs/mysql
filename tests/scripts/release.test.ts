@@ -1,8 +1,8 @@
 /**
- * agbossjs/mysql#4 (agbossjs/agboss#691, #1484) — the release workflow publishes `@agboss/mysql` only on
+ * agbossjs/mysql#4 (agbossjs/agboss#691) — the release workflow publishes `@agboss/mysql` only on
  * its own tag, at its own version, on the published core its peer dependency names, never a private
  * package, and only after CI passed on a push of that exact commit (`scripts/release/release-plan.mjs`,
- * `scripts/release/ci-gate.mjs`). The workflow publishes by OIDC alone: no token, no `registry-url`.
+ * `scripts/release/ci-gate.mjs`). The workflow publishes with the `NPM_TOKEN` secret of the `npm` environment.
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -111,19 +111,18 @@ describe("the CI gate", () => {
   });
 });
 
-describe("the release workflow (agbossjs/agboss#1484)", () => {
-  // its steps, not its comments (the header says why there is no token)
+describe("the release workflow", () => {
+  // its steps, not its comments
   const workflow = readFileSync(`${repo}.github/workflows/release.yml`, "utf8")
     .split("\n")
     .filter((line) => !/^\s*#/u.test(line))
     .join("\n");
-  it("publishes by OIDC alone: checkout and setup-node v5, no registry-url, no token, id-token write, npm >= 11.5.1", () => {
-    expect(workflow).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN|registry-url/u);
-    expect(workflow).not.toMatch(/actions\/(checkout|setup-node)@v4/u);
-    expect(workflow).toMatch(/actions\/checkout@v5/u);
-    expect(workflow).toMatch(/actions\/setup-node@v5/u);
+  it("publishes with the npm environment's NPM_TOKEN: registry-url, NODE_AUTH_TOKEN, provenance", () => {
+    expect(workflow).toMatch(/environment: npm\n/u);
+    expect(workflow).toMatch(/registry-url: https:\/\/registry\.npmjs\.org/u);
+    expect(workflow).toMatch(/NODE_AUTH_TOKEN: \$\{\{ secrets\.NPM_TOKEN \}\}/u);
     expect(workflow).toMatch(/id-token: write/u);
     expect(workflow).toMatch(/npm publish --provenance --access public/u);
-    expect(workflow).toMatch(/11\.5\.1/u);
+    expect(workflow).not.toMatch(/OIDC|11\.5\.1/u);
   });
 });
