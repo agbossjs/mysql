@@ -1,7 +1,7 @@
 name: Release
 
 # agbossjs/mysql#4 — @agboss/mysql to npm, a car of the train after the core (agbossjs/agboss#691),
-# published by npm OIDC Trusted Publishing alone (agbossjs/agboss#1484).
+# published with the `NPM_TOKEN` secret of the `npm` environment, as the other cars.
 #
 # A pushed tag `mysql-vX.Y.Z` publishes `@agboss/mysql@X.Y.Z` with provenance, only when:
 #   - the tag is the package's version, and the commit is on `main`;
@@ -14,18 +14,8 @@ name: Release
 # run fails. Pull requests that touch the release path, and a manual dispatch, run the dry run:
 # `npm publish --dry-run`, never a publish.
 #
-# Authentication is the job's OIDC token only (`id-token: write`): no NPM_TOKEN, no NODE_AUTH_TOKEN,
-# and no `registry-url` on actions/setup-node — that writes an `_authToken` line into .npmrc, and npm
-# 11.5.1+ then skips the OIDC exchange and fails (ENEEDAUTH) without a token (agbossjs/agboss#1484,
-# decision 66). npm >= 11.5.1 is required for the exchange.
-#
-# One-time, before the first release (npm binds a Trusted Publisher only to a package that exists):
-#   1. the maintainer publishes `@agboss/mysql` once by hand from a clean checkout of the release
-#      commit (`npm run build && npm publish --access public`, with 2FA) — this workflow never holds
-#      a token, not even for the first version;
-#   2. on npmjs.org → @agboss/mysql → Settings → Trusted Publisher: GitHub Actions, organization
-#      `agbossjs`, repository `mysql`, workflow `release.yml`, environment `npm`;
-#   3. Settings → Publishing access: "Require two-factor authentication and disallow tokens".
+# Authentication is the secret `NPM_TOKEN` of the `npm` environment (`NODE_AUTH_TOKEN`, written into
+# .npmrc by actions/setup-node's `registry-url`); `id-token: write` is for the npm provenance only.
 # The maintainer pushes the tag (agbossjs/agboss RELEASE_CHECKLIST.md).
 
 on:
@@ -96,24 +86,17 @@ jobs:
     permissions:
       contents: read
       actions: read # the CI runs of this commit
-      id-token: write # npm OIDC Trusted Publishing and provenance
+      id-token: write # npm provenance
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
-      # no registry-url: see the header (an _authToken line would disable the OIDC exchange)
       - uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
           cache: npm
-
-      - name: npm >= 11.5.1 (OIDC Trusted Publishing)
-        run: |
-          at_least() { [ "$(printf '%s\n' "11.5.1" "$1" | sort -V | head -n1)" = "11.5.1" ]; }
-          if ! at_least "$(npm --version)"; then npm install -g npm@^11.5.1; fi
-          at_least "$(npm --version)" || { echo "::error::npm $(npm --version) is older than 11.5.1"; exit 1; }
-          echo "npm $(npm --version)"
+          registry-url: https://registry.npmjs.org
 
       - name: Install
         run: npm ci --no-audit --no-fund
@@ -143,10 +126,12 @@ jobs:
           echo "integrity=$(node -p "const p = require(process.argv[1]); (Array.isArray(p) ? p[0] : Object.values(p)[0]).integrity" "$RUNNER_TEMP/pack.json")" >> "$GITHUB_OUTPUT"
           echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Publish by OIDC (skipped when this commit's version is on npm already)
+      - name: Publish (skipped when this commit's version is on npm already)
         env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ steps.pack.outputs.version }}
         run: |
+          test -n "$NODE_AUTH_TOKEN" || { echo "::error::the npm environment has no NPM_TOKEN secret"; exit 1; }
           if found="$(npm view "@agboss/mysql@$VERSION" gitHead 2>/dev/null)" && [ -n "$(npm view "@agboss/mysql@$VERSION" version 2>/dev/null)" ]; then
             if [ "$found" = "$GITHUB_SHA" ]; then
               echo "@agboss/mysql@$VERSION is on npm from $GITHUB_SHA already: nothing to publish"
