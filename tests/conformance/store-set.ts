@@ -21,6 +21,7 @@ import {
   MySqlExecutionHistoryRepository,
   MySqlExecutionLeaseRepository,
   MySqlExecutionRecordRepository,
+  MySqlExecutionStreamRepository,
   MySqlExecutionTreeRepository,
   MySqlFencedEffectRepository,
   MySqlMeshRequestRepository,
@@ -157,6 +158,10 @@ export function mysqlStoreConformance(prefix: string): void {
             seam.application,
             new RandomIdGenerator(),
           ),
+      ),
+      executionStream: mysqlStore(
+        database,
+        (connection) => new MySqlExecutionStreamRepository(connection),
       ),
       executionTree: mysqlStore(
         database,

@@ -33,7 +33,10 @@ const tablesOf = async (url: string): Promise<unknown[]> => {
 describe("migration 0004_0_1_4_root_execution_queue", () => {
   it("a database at 0003 takes the table, and the file reruns over it", async () => {
     const url = await freshDatabase();
-    const without = migrationsFolder({ "0004_0_1_4_root_execution_queue.sql": null });
+    const without = migrationsFolder({
+      "0004_0_1_4_root_execution_queue.sql": null,
+      "0005_0_1_4_execution_stream.sql": null,
+    });
     await migrateWith({ url }, migrationsIn(without));
     expect(await tablesOf(url)).toEqual([]);
 

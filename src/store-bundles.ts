@@ -7,6 +7,7 @@ import { MySqlExecutionAuditLogRepository } from "./stores/mysql-execution-audit
 import { MySqlExecutionHistoryRepository } from "./stores/mysql-execution-history.repository.js";
 import { MySqlExecutionLeaseRepository } from "./stores/mysql-execution-lease.repository.js";
 import { MySqlExecutionRecordRepository } from "./stores/mysql-execution-record.repository.js";
+import { MySqlExecutionStreamRepository } from "./stores/mysql-execution-stream.repository.js";
 import { MySqlExecutionTreeRepository } from "./stores/mysql-execution-tree.repository.js";
 import { MySqlFencedEffectRepository } from "./stores/mysql-fenced-effect.repository.js";
 import { MySqlMeshRequestRepository } from "./stores/mysql-mesh-request.repository.js";
@@ -23,6 +24,7 @@ import { MySqlRateLimitRepository } from "./stores/mysql-rate-limit.repository.j
 export const MYSQL_DURABLE_STORES = [
   MySqlExecutionTreeRepository,
   MySqlRootExecutionQueueRepository,
+  MySqlExecutionStreamRepository,
   MySqlExecutionRecordRepository,
   MySqlPausedExecutionRepository,
   MySqlCheckpointSaver,

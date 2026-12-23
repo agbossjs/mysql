@@ -56,6 +56,7 @@ export {
   type MySqlSettingsErrorOptions,
   type MySqlUnsupportedVersionErrorOptions,
 } from "./errors.js";
+export { MySqlExecutionStreamRepository } from "./stores/mysql-execution-stream.repository.js";
 export { MySqlRootExecutionQueueRepository } from "./stores/mysql-root-execution-queue.repository.js";
 export type {
   CodecBlocked,

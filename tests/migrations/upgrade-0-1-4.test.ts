@@ -25,6 +25,7 @@ async function atSteer(prefix = ""): Promise<string> {
   const withoutWorker = migrationsFolder({
     "0003_0_1_4_build_is_worker.sql": null,
     "0004_0_1_4_root_execution_queue.sql": null,
+    "0005_0_1_4_execution_stream.sql": null,
   });
   await migrateWith({ url, tablePrefix: prefix }, migrationsIn(withoutWorker));
   return url;

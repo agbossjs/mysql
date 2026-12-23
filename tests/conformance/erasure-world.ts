@@ -15,6 +15,7 @@ import {
   MySqlExecutionHistoryRepository,
   MySqlExecutionLeaseRepository,
   MySqlExecutionRecordRepository,
+  MySqlExecutionStreamRepository,
   MySqlExecutionTreeRepository,
   MySqlFencedEffectRepository,
   MySqlMeshRequestRepository,
@@ -123,6 +124,7 @@ export function mysqlErasureTarget(database: TestDatabase): ErasureContractTarge
             seam.clock,
             seam.application,
           ),
+          executionStreams: new MySqlExecutionStreamRepository(connection),
           rootQueue: new MySqlRootExecutionQueueRepository(
             connection,
             seam.clock,

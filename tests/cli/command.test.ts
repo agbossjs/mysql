@@ -40,9 +40,10 @@ describe("agboss-mysql migrate (agbossjs/mysql#3 M1)", () => {
       expect.stringMatching(/^applied 0002_0_1_3_steer_fence \(t_\w+\)$/u),
       expect.stringMatching(/^applied 0003_0_1_4_build_is_worker \(t_\w+\)$/u),
       expect.stringMatching(/^applied 0004_0_1_4_root_execution_queue \(t_\w+\)$/u),
+      expect.stringMatching(/^applied 0005_0_1_4_execution_stream \(t_\w+\)$/u),
     ]);
     expect(second.lines).toEqual([
-      expect.stringMatching(/^nothing to apply: 0 pending migrations, t_\w+ is at migration 4$/u),
+      expect.stringMatching(/^nothing to apply: 0 pending migrations, t_\w+ is at migration 5$/u),
     ]);
     expect([...first.errors, ...second.errors]).toEqual([]);
   });
