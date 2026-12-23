@@ -1,3 +1,4 @@
+-- agboss:safety online-safe min-reader 2
 -- The 0.1.4 contract of @agboss/core's build store (agbossjs/agboss#1614): applied by `agboss migrate db` (or
 -- `agboss-mysql migrate`) after 0002_0_1_3_steer_fence. The change is additive and online: ALGORITHM=INSTANT only
 -- changes the table's metadata, and a row written before reads unchanged (every instance of 0.1.3 was a worker).

@@ -43,6 +43,11 @@ async function liveLeasesOf(database: Statements): Promise<{
   return { count, holders: holders.map((found) => HolderRow.parse(found).holder), remaining };
 }
 
+/** How many execution leases are live now (the baseline's lease table must exist). */
+export async function liveLeaseCountOf(database: Statements): Promise<number> {
+  return (await liveLeasesOf(database)).count;
+}
+
 /** Throws `MySqlLiveLeasesError` when an execution lease is live (the baseline's lease table exists). */
 export async function refuseLiveLeases(database: Statements): Promise<void> {
   const { count, holders } = await liveLeasesOf(database);

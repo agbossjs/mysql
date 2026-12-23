@@ -7,6 +7,7 @@ import {
   type SchemaSetup,
   type StorageMigration,
   type StorageMigrationOptions,
+  type StorageSchemaReport,
 } from "@agboss/core/stores";
 import type { EnvRef, SecretRef } from "@agboss/core";
 import { MySqlConnection } from "./connection/mysql-connection.js";
@@ -17,6 +18,7 @@ import {
   checkedTimeoutOf,
 } from "./connection/settings.js";
 import { migrateMySql } from "./migrations/migrate.js";
+import { inspectedSchema } from "./migrations/schema-report.js";
 import { MYSQL_STORES } from "./store-bundles.js";
 import { MySqlChildExecutionQueueRepository } from "./stores/mysql-child-execution-queue.repository.js";
 import { MySqlExecutionLeaseRepository } from "./stores/mysql-execution-lease.repository.js";
@@ -58,8 +60,19 @@ export async function migrateWithDriver(
     url: settings.url,
     ...(settings.tablePrefix === undefined ? {} : { tablePrefix: settings.tablePrefix }),
     allowLiveLeases: options.allowLiveLeases,
+    ...(options.onlineOnly === undefined ? {} : { onlineOnly: options.onlineOnly }),
+    ...(options.dryRun === undefined ? {} : { dryRun: options.dryRun }),
   });
   return { applied: report.applied.map((migration) => migration.name) };
+}
+
+/**
+ * `agboss db status` and `agboss db check` on the driver's settings, as resolved (agbossjs/agboss#1624): the schema of
+ * the database read without changing it (`inspectedSchema`), under the driver's `tablePrefix`.
+ */
+export function inspectWithDriver(resolved: ResolvedSettings): Promise<StorageSchemaReport> {
+  const settings = settingsOfResolved(resolved);
+  return inspectedSchema({ url: settings.url, tablePrefix: settings.tablePrefix });
 }
 
 /** The backend the driver names: `mysql`, or `mysql:<prefix>` for a prefix written in the code. */
@@ -110,5 +123,6 @@ export function MySqlDriver(options: MySqlDriverOptions): DatabaseDriver {
       MySqlRateLimitRepository,
     ],
     migrate: migrateWithDriver,
+    inspectSchema: inspectWithDriver,
   });
 }
