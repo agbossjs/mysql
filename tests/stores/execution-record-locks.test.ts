@@ -58,6 +58,36 @@ describe("the thread's row is locked before a record's", () => {
     expect(appended.threadId).toBe(threadId);
   });
 
+  it("appendIfRunAbsent waits for a holder of the thread's row, then finds the record the holder wrote", async () => {
+    const records = recordsOn(database.url());
+    const threadId = await threadOf(records);
+
+    const appended = await whileThreadHeld({ tenantId: "default", threadId }, () =>
+      records.appendIfRunAbsent(
+        recordOf(threadId, ExecutionRecordStatus.Queued, { runId: "once" }),
+      ),
+    );
+
+    expect(appended.isNew).toBe(true);
+    expect((await records.appendIfRunAbsent(appended.turn)).isNew).toBe(false);
+  });
+
+  it("pruneThreadTurns removes a record under the thread's row: it waits for a holder of it", async () => {
+    const records = recordsOn(database.url());
+    const threadId = await threadOf(records);
+    for (const runId of ["old", "new"])
+      await records.append(recordOf(threadId, Answered, { runId }));
+
+    const removed = await whileThreadHeld({ tenantId: "default", threadId }, () =>
+      records.pruneThreadTurns("default", threadId, 1),
+    );
+
+    expect(removed).toBe(1);
+    expect((await records.lastTurns("default", threadId, 10)).map((turn) => turn.runId)).toEqual([
+      "new",
+    ]);
+  });
+
   it("a completion waits for a holder of the thread's row, before it locks the record", async () => {
     const records = recordsOn(database.url());
     const threadId = await threadOf(records);
@@ -169,6 +199,69 @@ describe("a statement is its tenant's own", () => {
     expect(removed).toBe(1);
     expect(await records.hasThread("sweep-t", "t-1", "same")).toBe(false);
     expect(await records.hasThread("sweep-t", "t-2", "same")).toBe(true);
+  });
+});
+
+describe("pruning and the run's single record are the tenant's own", () => {
+  const SHARED = "shared-prune";
+
+  it("pruneThreadTurns of one tenant's thread leaves the other's records, answers and history of the same ids", async () => {
+    const records = recordsOn(database.url());
+    for (const tenantId of ["tenant-a", "tenant-b"]) {
+      await records.createThread({ workflow: "w", tenantId, threadId: SHARED });
+      for (const runId of ["run-1", "run-2"]) {
+        const { id } = await records.append(recordOf(SHARED, Running, { tenantId, runId }));
+        await records.complete(id, outcomeOf(Answered));
+      }
+    }
+
+    expect(await records.pruneThreadTurns("tenant-a", SHARED, 1)).toBe(1);
+
+    expect((await records.lastTurns("tenant-a", SHARED, 10)).map((turn) => turn.runId)).toEqual([
+      "run-2",
+    ]);
+    expect((await records.lastTurns("tenant-b", SHARED, 10)).map((turn) => turn.runId)).toEqual([
+      "run-1",
+      "run-2",
+    ]);
+    expect(await records.statusHistory("tenant-b", SHARED)).toHaveLength(4);
+  });
+
+  it("appendIfRunAbsent finds a run only in its own tenant, and a record of no run is always new", async () => {
+    const records = recordsOn(database.url());
+    for (const tenantId of ["tenant-a", "tenant-b"])
+      await records.createThread({ workflow: "w", tenantId, threadId: SHARED });
+    const queued = (tenantId: string, runId: string | null) =>
+      recordOf(SHARED, ExecutionRecordStatus.Queued, { tenantId, runId });
+
+    const first = await records.appendIfRunAbsent(queued("tenant-a", "same-run"));
+    const other = await records.appendIfRunAbsent(queued("tenant-b", "same-run"));
+    const none = [
+      await records.appendIfRunAbsent(queued("tenant-a", null)),
+      await records.appendIfRunAbsent(queued("tenant-a", null)),
+    ];
+
+    expect([first.isNew, other.isNew]).toEqual([true, true]);
+    expect(first.turn.id).not.toBe(other.turn.id);
+    expect(none.map((one) => one.isNew)).toEqual([true, true]);
+  });
+
+  it("appendIfRunAbsent finds the record of a run whose thread was swept, and writes nothing for a new run on it", async () => {
+    const clock = new VirtualClock();
+    const records = recordsOn(database.url(), clock);
+    const threadId = await records.createThread({
+      workflow: "swept-once",
+      tenantId: "default",
+      ownerId: "me",
+    });
+    const queued = recordOf(threadId, ExecutionRecordStatus.Queued, { runId: "swept-run" });
+    await records.appendIfRunAbsent(queued);
+    await raw(database.url(), `UPDATE agboss_threads SET is_swept = 1 WHERE id = '${threadId}'`);
+
+    expect((await records.appendIfRunAbsent(queued)).isNew).toBe(false);
+    await expect(records.appendIfRunAbsent({ ...queued, runId: "another-run" })).rejects.toThrow(
+      /swept/u,
+    );
   });
 });
 

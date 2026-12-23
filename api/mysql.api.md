@@ -486,6 +486,11 @@ export class MySqlExecutionRecordRepository extends ExecutionRecordRepository {
     // (undocumented)
     append(record: NewTurn, context?: StatusContext): Promise<Turn>;
     // (undocumented)
+    appendIfRunAbsent(record: NewTurn, context?: StatusContext): Promise<{
+        readonly turn: Turn;
+        readonly isNew: boolean;
+    }>;
+    // (undocumented)
     before(tenantId: string, threadId: string, turnId: string, limit: number): Promise<Turn[]>;
     readonly bindActorKeyring: (keyring: ActorKeyring | undefined) => void;
     get builds(): BuildStore;
@@ -520,6 +525,8 @@ export class MySqlExecutionRecordRepository extends ExecutionRecordRepository {
     markPauseAnswerNotTaken(tenantId: string, rootExecutionId: string, answer: PauseAnswerRecord): Promise<void>;
     // (undocumented)
     ping(): Promise<void>;
+    // (undocumented)
+    pruneThreadTurns(...args: Parameters<ExecutionRecordRepository["pruneThreadTurns"]>): Promise<number>;
     reachOfScope(...input: Parameters<ErasureReach["reachOfScope"]>): ReturnType<ErasureReach["reachOfScope"]>;
     // (undocumented)
     savePauseAnswer(tenantId: string, rootExecutionId: string, answer: PauseAnswerRecord): Promise<void>;
@@ -1190,6 +1197,8 @@ export const SUPPORTED_MYSQL = "MySQL 8.0.22 or later (8.0.x, 8.4 LTS)";
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "hasThread".
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "threadOwner".
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "append".
+// src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "appendIfRunAbsent".
+// src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "pruneThreadTurns".
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "complete".
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "completeIfStatus".
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "completeUnlessInterrupted".

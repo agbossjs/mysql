@@ -155,12 +155,37 @@ async function swept(client: Queryable, application: string, since: number): Pro
   return removed;
 }
 
-/** The stamps, the resting reads and the sweep. */
+const FORGET_EXECUTION_BUILD =
+  "DELETE FROM agboss_execution_builds WHERE tenant_id = ? AND root_execution_id = ?";
+
+/**
+ * Removes the build identity of ended trees (agbossjs/agboss#1661): each by its whole primary key, in one transaction
+ * (a `DELETE` by a list of keys is planned as a range that locks rows past its ends). The number removed.
+ */
+async function forgotten(
+  client: Queryable,
+  trees: readonly { readonly tenantId: string; readonly rootExecutionId: string }[],
+): Promise<number> {
+  let removed = 0;
+  for (const tree of trees)
+    removed += await changesOf(client, FORGET_EXECUTION_BUILD, [
+      tree.tenantId,
+      tree.rootExecutionId,
+    ]);
+  return removed;
+}
+
+/** The stamps, the resting reads, the sweep and the forgetting. */
 export const executionsOf = (
   pool: () => MySqlPool,
 ): Pick<
   BuildStore,
-  "stampExecution" | "executionBuild" | "strandedRoots" | "restingCounts" | "sweepSnapshots"
+  | "stampExecution"
+  | "executionBuild"
+  | "strandedRoots"
+  | "restingCounts"
+  | "sweepSnapshots"
+  | "forgetExecutionBuilds"
 > => ({
   stampExecution: (stamp) => pool().inTransaction((client) => stamped(client, stamp)),
   executionBuild: (tenantId, rootExecutionId) =>
@@ -170,4 +195,8 @@ export const executionsOf = (
     (await rowsOf(pool(), COUNTS, [application])).map(countOfRow),
   sweepSnapshots: (application, since) =>
     pool().inTransaction((client) => swept(client, application, since)),
+  forgetExecutionBuilds: (trees) =>
+    trees.length === 0
+      ? Promise.resolve(0)
+      : pool().inTransaction((client) => forgotten(client, trees)),
 });

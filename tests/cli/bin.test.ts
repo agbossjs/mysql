@@ -26,7 +26,7 @@ describe("the agboss-mysql bin (a Kubernetes Job)", () => {
 
     expect(first.stdout).toContain("applied 0001_baseline_0_1_3");
     expect(second.stdout).toMatch(
-      /nothing to apply: 0 pending migrations, t_\w+ is at migration 2/u,
+      /nothing to apply: 0 pending migrations, t_\w+ is at migration 3/u,
     );
     expect(usage).toMatchObject({
       code: 2,

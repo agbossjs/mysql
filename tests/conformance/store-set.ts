@@ -2,6 +2,7 @@ import { RandomIdGenerator } from "@agboss/core";
 import {
   dataMapContract,
   storeConformance,
+  threadPruningContract,
   StoreCapability,
   type FencedEffectTarget,
   type OutboundCallTarget,
@@ -83,6 +84,12 @@ const ERASURE_SHARDS: ReadonlySet<string> = new Set(["erasure", "actors"]);
 
 /** Whether this run proves the erasure: every run but a shard of other stores'. */
 const runsErasure = (): boolean => {
+  const shard = process.env.MUTATION_SHARD;
+  return shard === undefined || ERASURE_SHARDS.has(shard);
+};
+
+/** Whether this run proves the thread pruning: outside a mutation shard, and in the shards of the record store. */
+const runsPruning = (): boolean => {
   const shard = process.env.MUTATION_SHARD;
   return shard === undefined || ERASURE_SHARDS.has(shard);
 };
@@ -171,6 +178,25 @@ export function mysqlStoreConformance(prefix: string): void {
       ),
     }),
   });
+  // not part of `storeConformance`: the sliding window of an active thread (agbossjs/agboss#1661, #1689) is a contract a
+  // record store of its own runs by name; the shards of mutation testing that do not prune leave it out
+  if (runsPruning())
+    threadPruningContract({
+      name: prefix === "" ? "MySQL" : `MySQL, tables ${prefix}agboss_*`,
+      reset: async () => {
+        await truncateAll(database.url(), database.prefix);
+      },
+      ...mysqlStore(
+        database,
+        (connection, seam) =>
+          new MySqlExecutionRecordRepository(
+            connection,
+            seam.clock,
+            seam.application,
+            new RandomIdGenerator(),
+          ),
+      ),
+    });
   dataMapContract({
     name: prefix === "" ? "MySQL" : `MySQL, tables ${prefix}agboss_*`,
     stores: MYSQL_STORES,

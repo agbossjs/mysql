@@ -4,17 +4,20 @@ import { changesOf, firstRowOf, rowsOf } from "../../connection/query.js";
 import { BUILD_OF } from "./build-registration.js";
 import { listedOfRow, liveOfRow, refOfRow, snapshotOfRow } from "./build-rows.js";
 
-/** The liveness rows, the ranks and the snapshots of the build store (agbossjs/agboss#1465): reads and one upsert. */
+/**
+ * The liveness rows, the ranks and the snapshots of the build store (agbossjs/agboss#1465): reads and one upsert. The live
+ * builds count only the workers (agbossjs/agboss#1614): an `Api` instance's row keeps its snapshot alive, never a build.
+ */
 
-const BEAT = `INSERT INTO agboss_build_instances (application_name, instance_id, build_id, snapshot_hash, beat_at)
-  VALUES (?, ?, ?, ?, ?) AS incoming
+const BEAT = `INSERT INTO agboss_build_instances (application_name, instance_id, build_id, snapshot_hash, beat_at, is_worker)
+  VALUES (?, ?, ?, ?, ?, ?) AS incoming
   ON DUPLICATE KEY UPDATE build_id = incoming.build_id, snapshot_hash = incoming.snapshot_hash,
-    beat_at = incoming.beat_at`;
+    beat_at = incoming.beat_at, is_worker = incoming.is_worker`;
 
 const LIVE = `SELECT b.build_id, b.snapshot_hash, b.build_sequence, COUNT(*) AS instances
   FROM agboss_build_instances i JOIN agboss_builds b
     ON b.application_name = i.application_name AND b.build_id = i.build_id
-  WHERE i.application_name = ? AND i.beat_at >= ?
+  WHERE i.application_name = ? AND i.beat_at >= ? AND i.is_worker = 1
   GROUP BY b.build_id, b.snapshot_hash, b.build_sequence ORDER BY b.build_sequence`;
 
 const SNAPSHOT_COLUMNS = "snapshot_hash, snapshot_format_version, payload_json";
@@ -29,6 +32,8 @@ export const livenessOf = (
       if (own === undefined) throw new Error("a build beats only after it registered");
       await changesOf(client, BEAT, [
         ...[beat.application, beat.instanceId, beat.buildId, beat.snapshotHash, beat.at],
+        // an instance that says nothing is a worker (every one was, before #1614)
+        beat.isWorker === false ? 0 : 1,
       ]);
       return refOfRow(own).buildSequence;
     }),

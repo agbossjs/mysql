@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { NewTurn, Turn } from "@agboss/core";
 import type { StatusContext } from "@agboss/core/stores";
-import { changesOf } from "../../connection/query.js";
+import { changesOf, type Queryable } from "../../connection/query.js";
 import type { MySqlPool } from "../../connection/pool.js";
 import { jsonOf } from "../rows.js";
 import { appendRecordStatus } from "../status-log.js";
@@ -14,6 +14,10 @@ import { appendRecordStatus } from "../status-log.js";
  */
 export const TOUCH = `UPDATE agboss_threads SET last_active_at = ?
   WHERE tenant_id = ? AND id = ? AND NOT is_swept`;
+
+/** The thread's row, locked first (as every writer of its records locks it first): a sweep or a prune of the thread waits. */
+export const LOCK_THREAD_ROW =
+  "SELECT 1 AS one FROM agboss_threads WHERE tenant_id = ? AND id = ? FOR UPDATE";
 
 const INSERT = `INSERT INTO agboss_execution_records (id, run_id, tenant_id, thread_id, workflow,
     created_at, task, reply_with, status, stop_reason, route, steps, cost_usd, prompt_version,
@@ -28,37 +32,46 @@ const INSERT = `INSERT INTO agboss_execution_records (id, run_id, tenant_id, thr
 export async function appendRecord(
   pool: MySqlPool,
   record: NewTurn,
-  write: { readonly now: Date; readonly context?: StatusContext | undefined },
+  write: RecordWrite,
 ): Promise<Turn> {
-  const { now } = write;
-  const stored: Turn = { ...record, id: randomUUID(), createdAt: now.toISOString() };
-  await pool.inTransaction(async (client) => {
-    const touched = await changesOf(client, TOUCH, [
-      now.getTime(),
-      stored.tenantId,
-      stored.threadId,
-    ]);
-    if (touched !== 1)
-      throw new Error("the thread was swept: its owner restarts it by creating it again");
-    await changesOf(client, INSERT, [
-      ...[
-        stored.id,
-        stored.runId,
-        stored.tenantId,
-        stored.threadId,
-        stored.workflow,
-        now.getTime(),
-      ],
-      ...[stored.task, stored.replyWith, stored.status],
-      ...[stored.stopReason, jsonOf(stored.route), jsonOf(stored.steps)],
-      ...[stored.costUsd, stored.promptVersion, stored.modelVersion, stored.replayOf],
-      ...[stored.configVersion, stored.configHash],
-    ]);
-    await appendRecordStatus(client, stored, {
-      status: stored.status,
-      context: write.context,
-      at: now,
-    });
-  });
+  const stored = storedOf(record, write.now);
+  await pool.inTransaction((client) => insertedRecord(client, stored, write));
   return stored;
+}
+
+/** What an append writes besides the record. */
+export interface RecordWrite {
+  readonly now: Date;
+  readonly context?: StatusContext | undefined;
+}
+
+/** The record as it is stored: a new id, the `Clock`'s time. */
+export const storedOf = (record: NewTurn, now: Date): Turn => ({
+  ...record,
+  id: randomUUID(),
+  createdAt: now.toISOString(),
+});
+
+/** The thread's activity, the record and its status row, in the caller's transaction. */
+export async function insertedRecord(
+  client: Queryable,
+  stored: Turn,
+  write: RecordWrite,
+): Promise<void> {
+  const now = write.now;
+  const touched = await changesOf(client, TOUCH, [now.getTime(), stored.tenantId, stored.threadId]);
+  if (touched !== 1)
+    throw new Error("the thread was swept: its owner restarts it by creating it again");
+  await changesOf(client, INSERT, [
+    ...[stored.id, stored.runId, stored.tenantId, stored.threadId, stored.workflow, now.getTime()],
+    ...[stored.task, stored.replyWith, stored.status],
+    ...[stored.stopReason, jsonOf(stored.route), jsonOf(stored.steps)],
+    ...[stored.costUsd, stored.promptVersion, stored.modelVersion, stored.replayOf],
+    ...[stored.configVersion, stored.configHash],
+  ]);
+  await appendRecordStatus(client, stored, {
+    status: stored.status,
+    context: write.context,
+    at: now,
+  });
 }
