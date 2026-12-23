@@ -38,6 +38,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # agbossjs/agboss#691: a commit pin packs the core from agbossjs/agboss; a release pin
+      # (`source: "registry"`) downloads the published core, so no checkout is needed
+      - name: Resolve the pinned framework
+        id: pin
+        run: |
+          echo "sha=$(node -p "require('./.agboss-version.json').frameworkSha")" >> "$GITHUB_OUTPUT"
+          echo "source=$(node -p "require('./.agboss-version.json').source ?? 'commit'")" >> "$GITHUB_OUTPUT"
+
+      - name: Check out agbossjs/agboss at the pinned SHA
+        if: steps.pin.outputs.source != 'registry'
+        uses: actions/checkout@v7
+        with:
+          repository: agbossjs/agboss
+          ref: ${{ steps.pin.outputs.sha }}
+          path: .agboss-source
+
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -45,6 +61,13 @@ jobs:
 
       - name: Install
         run: npm ci --no-audit --no-fund
+
+      - name: Pack @agboss/core as pinned (a commit, or the registry's) and install the tarball
+        env:
+          AGBOSS_REPO_DIR: .agboss-source
+        run: |
+          npm run pack:framework
+          npm run install:packed
 
       # the CLI's tests run bin/, which imports the built package
       - name: Build

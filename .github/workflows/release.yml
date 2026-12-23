@@ -27,6 +27,8 @@ on:
       - .github/workflows/ci.yml
       - scripts/release/**
       - package.json
+      - .agboss-version.json
+      - scripts/pin-framework.mjs
       - package-lock.json
   workflow_dispatch:
 
