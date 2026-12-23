@@ -9,13 +9,14 @@ import { laterFile, laterVersion, migrationsFolder, NEWEST } from "../support/mi
 
 /** The package's migration files: their order, their checksums, their statements (agbossjs/mysql#3). */
 describe("migration files", () => {
-  it("the package ships the baseline 0001_baseline_0_1_3, 0002_0_1_3_steer_fence and 0003_0_1_4_build_is_worker, each checksum the SHA-256 of its text", () => {
+  it("the package ships the baseline 0001_baseline_0_1_3, 0002_0_1_3_steer_fence, 0003_0_1_4_build_is_worker and 0004_0_1_4_root_execution_queue, each checksum the SHA-256 of its text", () => {
     const files = migrationsIn();
 
     expect(files.map((file) => `${String(file.version)}:${file.name}`)).toEqual([
       "1:baseline_0_1_3",
       "2:0_1_3_steer_fence",
       "3:0_1_4_build_is_worker",
+      "4:0_1_4_root_execution_queue",
     ]);
     for (const file of files) {
       expect(file.checksum).toMatch(/^[0-9a-f]{64}$/u);
@@ -105,6 +106,6 @@ describe("migration files", () => {
 
   it("the newest version of no migrations is 0", () => {
     expect(newestVersionOf([])).toBe(0);
-    expect(newestVersionOf(migrationsIn())).toBe(3);
+    expect(newestVersionOf(migrationsIn())).toBe(4);
   });
 });

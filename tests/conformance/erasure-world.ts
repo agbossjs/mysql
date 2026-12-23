@@ -20,6 +20,7 @@ import {
   MySqlMeshRequestRepository,
   MySqlOutboundCallRepository,
   MySqlPausedExecutionRepository,
+  MySqlRootExecutionQueueRepository,
 } from "../../src/index.js";
 import { truncateAll, type TestDatabase } from "../support/database.js";
 
@@ -118,6 +119,11 @@ export function mysqlErasureTarget(database: TestDatabase): ErasureContractTarge
           a2aDirectMessages: new MySqlA2ADirectMessageRepository(connection),
           executionHistory: new MySqlExecutionHistoryRepository(connection),
           childQueue: new MySqlChildExecutionQueueRepository(
+            connection,
+            seam.clock,
+            seam.application,
+          ),
+          rootQueue: new MySqlRootExecutionQueueRepository(
             connection,
             seam.clock,
             seam.application,

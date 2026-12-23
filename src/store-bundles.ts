@@ -12,6 +12,7 @@ import { MySqlFencedEffectRepository } from "./stores/mysql-fenced-effect.reposi
 import { MySqlMeshRequestRepository } from "./stores/mysql-mesh-request.repository.js";
 import { MySqlOutboundCallRepository } from "./stores/mysql-outbound-call.repository.js";
 import { MySqlPausedExecutionRepository } from "./stores/mysql-paused-execution.repository.js";
+import { MySqlRootExecutionQueueRepository } from "./stores/mysql-root-execution-queue.repository.js";
 import { MySqlRateLimitRepository } from "./stores/mysql-rate-limit.repository.js";
 
 /**
@@ -21,6 +22,7 @@ import { MySqlRateLimitRepository } from "./stores/mysql-rate-limit.repository.j
  */
 export const MYSQL_DURABLE_STORES = [
   MySqlExecutionTreeRepository,
+  MySqlRootExecutionQueueRepository,
   MySqlExecutionRecordRepository,
   MySqlPausedExecutionRepository,
   MySqlCheckpointSaver,

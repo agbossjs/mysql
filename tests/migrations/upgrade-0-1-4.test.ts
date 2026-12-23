@@ -22,7 +22,10 @@ const WORKER = migrationsIn()[2];
 /** A database migrated up to 0002 (the package without 0003), under `prefix`. */
 async function atSteer(prefix = ""): Promise<string> {
   const url = await freshDatabase();
-  const withoutWorker = migrationsFolder({ "0003_0_1_4_build_is_worker.sql": null });
+  const withoutWorker = migrationsFolder({
+    "0003_0_1_4_build_is_worker.sql": null,
+    "0004_0_1_4_root_execution_queue.sql": null,
+  });
   await migrateWith({ url, tablePrefix: prefix }, migrationsIn(withoutWorker));
   return url;
 }

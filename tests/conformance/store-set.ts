@@ -27,6 +27,7 @@ import {
   MySqlOutboundCallRepository,
   MySqlPausedExecutionRepository,
   MySqlRateLimitRepository,
+  MySqlRootExecutionQueueRepository,
   MYSQL_STORES,
 } from "../../src/index.js";
 import { mysqlErasureTarget, schemaOf } from "./erasure-world.js";
@@ -160,6 +161,11 @@ export function mysqlStoreConformance(prefix: string): void {
       executionTree: mysqlStore(
         database,
         (connection) => new MySqlExecutionTreeRepository(connection),
+      ),
+      rootExecutionQueue: mysqlStore(
+        database,
+        (connection, seam) =>
+          new MySqlRootExecutionQueueRepository(connection, seam.clock, seam.application),
       ),
       fencedEffect: fencedEffectsOn(database),
       meshRequest: mysqlStore(database, (connection) => new MySqlMeshRequestRepository(connection)),

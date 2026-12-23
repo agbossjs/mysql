@@ -26,6 +26,7 @@ async function atBaseline(prefix = ""): Promise<string> {
   const baselineOnly = migrationsFolder({
     "0002_0_1_3_steer_fence.sql": null,
     "0003_0_1_4_build_is_worker.sql": null,
+    "0004_0_1_4_root_execution_queue.sql": null,
   });
   await migrateWith({ url, tablePrefix: prefix }, migrationsIn(baselineOnly));
   return url;
