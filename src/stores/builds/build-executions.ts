@@ -143,7 +143,11 @@ const DELETE_SNAPSHOT =
 const HashRow = z.object({ snapshot_hash: z.string() });
 
 /** The sweep under the application's lock: every candidate locked first, then each deleted; how many went. */
-async function swept(client: Queryable, application: string, since: number): Promise<number> {
+export async function sweptSnapshots(
+  client: Queryable,
+  application: string,
+  since: number,
+): Promise<number> {
   await lockedOn(client, application);
   const at = [application, application, since, application];
   const unnamed: string[] = [];
@@ -196,7 +200,7 @@ export const executionsOf = (
   restingCounts: async (application) =>
     (await rowsOf(pool(), COUNTS, [application])).map(countOfRow),
   sweepSnapshots: (application, since) =>
-    pool().inTransaction((client) => swept(client, application, since)),
+    pool().inTransaction((client) => sweptSnapshots(client, application, since)),
   forgetExecutionBuilds: (trees) =>
     trees.length === 0
       ? Promise.resolve(0)
