@@ -174,6 +174,9 @@ jobs:
   # shards runs it cold: every mutant killed or justified where it stands, else red.
   # mutation-nightly.yml runs every shard cold.
   mutation:
+    # not in a pull request (as in agbossjs/agboss): the shards took the organisation's runners for hours; they run
+    # on main and every night (mutation-nightly.yml), and all of them before a release
+    if: github.event_name != 'pull_request'
     name: mutation ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
