@@ -85,7 +85,8 @@ describe("the schema report", () => {
       baseline: "baseline_0_1_3",
     });
     expect(report.target).toMatch(/^mysql \(database t_\w+, tables p_agboss_\*\)$/u);
-    expect(JSON.stringify(report)).not.toContain("root");
+    // the URL's user; a step's own name may hold the word (`0004_0_1_4_root_execution_queue`)
+    expect(JSON.stringify({ ...report, applied: [] })).not.toContain("root");
   });
 
   it("a database that misses only online-safe steps is online-safe, and an interrupted migration is a pending step of its own safety", async () => {

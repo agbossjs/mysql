@@ -242,7 +242,7 @@ describe("the statements of the fence row's locked read", () => {
         heldFence(recording(client, sent), tree(root), "is_externally_paused"),
       );
 
-    expect(await held("held-there")).toEqual({ is_externally_paused: 1 });
+    expect(await held("held-there")).toEqual({ is_externally_paused: true });
     expect(await fenceOf("held-there")).toBeDefined();
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatch(/FOR SHARE$/u);
