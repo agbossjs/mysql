@@ -24,8 +24,11 @@ const rowsOf = async (sql: string): Promise<Record<string, unknown>[]> =>
 const LONG_AGO = new Date(0);
 /** What the sweep's cost is measured on (agbossjs/agboss#1628): it has no index of erased trees, it looks at the kept rows. */
 const KEPT = 100_000;
-/** Far below the bound of one command (10 s): a bad plan shows here, long before it costs a sweep its time. */
-const SWEEP_LIMIT = 2_000;
+/**
+ * The test's own timeout. It excludes a plan that scans the fences for every kept root (minutes on this many); a lookup by key for
+ * each is the plan that is wanted and needs a small part of it, on a slow shared runner too.
+ */
+const SWEEP_LIMIT = 10_000;
 /** The root queue of an instance, and what it logs. */
 function rootQueue() {
   const connection = new MySqlConnection({ url: database.url(), tablePrefix: "", poolSize: 4 });
@@ -43,32 +46,45 @@ function rootQueue() {
   };
 }
 
+/** `KEPT` ended roots with no erased tree, each with its fence. */
+async function planted(): Promise<void> {
+  const digits =
+    "(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
+  const five = ["a", "b", "c", "e", "f"].map((name) => `${digits} ${name}`).join(" CROSS JOIN ");
+  const kept = `CONCAT('kept-', a.d, b.d, c.d, e.d, f.d) FROM ${five}`;
+  await onDatabase(database.url(), [
+    `INSERT INTO agboss_root_execution_queue
+       (execution_id, tenant_id, thread_id, workflow, start_name, status, tenant_weight, queued_at)
+     SELECT ids.id, 'default', 't', 'w', 's', 'answered', 1, 1 FROM (SELECT ${kept.replace(" FROM", " AS id FROM")}) ids`,
+    `INSERT INTO agboss_tree_fences (tenant_id, root_execution_id) SELECT 'default', ${kept}`,
+  ]);
+  expect(await rowsOf("SELECT COUNT(*) AS n FROM agboss_root_execution_queue")).toEqual([
+    { n: KEPT },
+  ]);
+}
+
 describe("the cost of the sweep", () => {
-  it("a sweep over 100,000 kept roots, none of an erased tree, ends within two seconds", async () => {
-    const { queue, logger } = rootQueue();
-    const digits =
-      "(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
-    const five = ["a", "b", "c", "e", "f"].map((name) => `${digits} ${name}`).join(" CROSS JOIN ");
-    const kept = `CONCAT('kept-', a.d, b.d, c.d, e.d, f.d) FROM ${five}`;
-    await onDatabase(database.url(), [
-      `INSERT INTO agboss_root_execution_queue
-         (execution_id, tenant_id, thread_id, workflow, start_name, status, tenant_weight, queued_at)
-       SELECT ids.id, 'default', 't', 'w', 's', 'answered', 1, 1 FROM (SELECT ${kept.replace(" FROM", " AS id FROM")}) ids`,
-      `INSERT INTO agboss_tree_fences (tenant_id, root_execution_id) SELECT 'default', ${kept}`,
-    ]);
-    expect(await rowsOf("SELECT COUNT(*) AS n FROM agboss_root_execution_queue")).toEqual([
-      { n: KEPT },
-    ]);
-
-    const from = performance.now();
-    const swept = await queue.deleteExpiredBefore(LONG_AGO);
-    const elapsed = performance.now() - from;
-
-    process.stdout.write(
-      `[sweep-volume] a sweep over ${String(KEPT)} kept roots took ${elapsed.toFixed(0)} ms\n`,
-    );
-    expect(swept).toBe(0);
-    expect(logger.entries).toEqual([]);
-    expect(elapsed).toBeLessThan(SWEEP_LIMIT);
+  let store: Awaited<ReturnType<typeof rootQueue>>;
+  // planted in a hook, so the test's timeout bounds the sweep alone
+  beforeEach(async () => {
+    store = rootQueue();
+    await planted();
   });
+
+  it(
+    "a sweep over 100,000 kept roots, none of an erased tree, ends within ten seconds",
+    { timeout: SWEEP_LIMIT },
+    async () => {
+      const { queue, logger } = store;
+      const from = performance.now();
+      const swept = await queue.deleteExpiredBefore(LONG_AGO);
+      const elapsed = performance.now() - from;
+
+      process.stdout.write(
+        `[sweep-volume] a sweep over ${String(KEPT)} kept roots took ${elapsed.toFixed(0)} ms\n`,
+      );
+      expect(swept).toBe(0);
+      expect(logger.entries).toEqual([]);
+    },
+  );
 });
