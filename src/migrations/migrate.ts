@@ -3,14 +3,13 @@ import { MySqlMigrationChangedError } from "../errors.js";
 import { DATABASE_MS } from "../stores/store-time.js";
 import { migrationsIn, newestVersionOf, statementsOf, type MigrationFile } from "./files.js";
 import {
-  appliedVersionOf,
   HISTORY_TABLE,
   historyIfAnyOf,
   historyOf,
   pendingMigrations,
   type RecordedMigration,
 } from "./history.js";
-import { assertOnlineOnly } from "./online-only.js";
+import { assertOnlineOnly, stoppingSteps } from "./online-only.js";
 import { refuseLiveLeases } from "./live-leases.js";
 import { LOCK_WAIT_SECONDS, lockNameOf, underLock } from "./migration-lock.js";
 import { MigrationSession } from "./migration-session.js";
@@ -25,8 +24,8 @@ export interface MigrateMySqlOptions {
   readonly signal?: AbortSignal;
   /**
    * Migrate although an execution lease is live (agbossjs/agboss#1104). Unset → a run that would
-   * apply a migration to a database already migrated refuses (`MySqlLiveLeasesError`): a schema
-   * upgrade is stop the old instances → migrate → deploy.
+   * apply a migration that is not online-safe to a database already migrated refuses
+   * (`MySqlLiveLeasesError`): such an upgrade is stop the old instances → migrate → deploy.
    */
   readonly allowLiveLeases?: boolean;
   /**
@@ -141,8 +140,8 @@ async function migrateLocked(run: MigrationRun): Promise<readonly MySqlAppliedMi
   options.signal?.throwIfAborted();
   const { history, pending } = await plannedOf(run);
   if (options.dryRun === true) return pending.map(({ version, name }) => ({ version, name }));
-  // a database migrated before (an applied migration) is an upgrade: its leases are guarded
-  if (pending.length > 0 && appliedVersionOf(history) > 0 && options.allowLiveLeases !== true)
+  // an upgrade with a step the previous build does not survive: its leases are guarded; an online-safe step waits for none
+  if (stoppingSteps(pending, history).length > 0 && options.allowLiveLeases !== true)
     await refuseLiveLeases(session);
   const applied: MySqlAppliedMigration[] = [];
   for (const file of pending) {

@@ -48,7 +48,7 @@ export interface MySqlDriverOptions {
 /**
  * `agboss migrate db` on the driver's settings, as resolved (agbossjs/mysql#3): the database brought
  * to this version under the driver's `tablePrefix`, refusing with `MySqlLiveLeasesError` while a
- * lease is live unless the command says `--allow-live-leases`. The
+ * lease is live and a pending step is not online-safe, unless the command says `--allow-live-leases`. The
  * names of the migrations applied (or completed).
  */
 export async function migrateWithDriver(
