@@ -1,5 +1,6 @@
 import {
   ApplicationContext,
+  ErasureKind,
   ExecutionRecordStatus,
   type HostContext,
   type QueuedRootExecution,
@@ -204,6 +205,7 @@ describe("the statements of a root are its tenant's own", () => {
 /** A transaction of its own holding `statement`'s locks until `commit`; the server's id of its connection. */
 async function transaction(statement: string): Promise<{
   readonly id: number;
+  readonly run: (statement: string) => Promise<void>;
   readonly commit: () => Promise<void>;
 }> {
   const connection = await mysql.createConnection({
@@ -218,6 +220,9 @@ async function transaction(statement: string): Promise<{
   open.holders.push({ id: first?.id ?? -1, end: () => connection.end() });
   return {
     id: first?.id ?? -1,
+    run: async (next) => {
+      await connection.query(next);
+    },
     commit: async () => {
       await connection.query("COMMIT");
     },
@@ -255,6 +260,78 @@ describe("a withdrawal and an enqueue wait for what they must", () => {
     await claimer.commit();
 
     expect((await withdrawn).map((row) => row.executionId)).toEqual(["r-2"]);
+  });
+
+  it("a claimer that holds the row and then writes it finishes: the waiting withdrawal and release hold no index entry it needs", async () => {
+    const queue = queueOf();
+    const R_1 = "tenant_id = 'default' AND execution_id = 'r-1'";
+    const waiting = {
+      withdrawal: () => queue.withdrawQueuedByThread("default", "thread-1"),
+      release: () => queue.releasePinnedBuildForExperiment("exp-1"),
+    };
+    const outcomes: unknown[] = [];
+    for (const [id, start] of Object.entries(waiting)) {
+      await truncateAll(database.url());
+      await queue.enqueue(root("r-1", { experimentId: "exp-1", targetBuildId: "v2" }));
+      const claimer = await transaction(
+        `SELECT 1 FROM agboss_root_execution_queue WHERE ${R_1} FOR UPDATE`,
+      );
+      const work = start();
+      expect(await blockedBy(database.url(), claimer.id, work), id).toBe(true);
+
+      // the claim's second statement writes every index the row's status is in
+      await claimer.run(
+        `UPDATE agboss_root_execution_queue SET status = 'running', instance_id = 'other' WHERE ${R_1}`,
+      );
+      await claimer.commit();
+      outcomes.push(await work);
+    }
+
+    expect(outcomes).toEqual([[], 0]);
+    expect(await rowsOf("SELECT status, target_build_id FROM agboss_root_execution_queue")).toEqual(
+      [{ status: "running", target_build_id: "v2" }],
+    );
+  });
+
+  it("the release of an experiment unpins its queued roots, drops its shadows and leaves what is claimed or another's", async () => {
+    const queue = queueOf();
+    const of = (id: string, fields: Partial<QueuedRootExecution>) =>
+      queue.enqueue(root(id, { experimentId: "exp-1", targetBuildId: "v2", ...fields }));
+    await of("r-pinned", {});
+    await of("r-shadow", { isShadowDryRun: true });
+    await of("r-other", { experimentId: "exp-2" });
+    await of("r-running", {});
+    await onDatabase(database.url(), [
+      "UPDATE agboss_root_execution_queue SET status = 'running' WHERE execution_id = 'r-running'",
+    ]);
+
+    expect(await queue.releasePinnedBuildForExperiment("exp-1")).toBe(2);
+    expect(
+      await rowsOf(
+        "SELECT execution_id, target_build_id FROM agboss_root_execution_queue ORDER BY execution_id",
+      ),
+    ).toEqual([
+      { execution_id: "r-other", target_build_id: "v2" },
+      { execution_id: "r-pinned", target_build_id: null },
+      { execution_id: "r-running", target_build_id: "v2" },
+    ]);
+  });
+
+  it("an erasure counts a root with no business key as erased and a keyed one as tombstoned, each once", async () => {
+    const queue = queueOf();
+    await queue.enqueue(root("r-plain"));
+    await queue.enqueue(root("r-keyed", { idempotencyKeyDigest: "key-a", fingerprint: "print-1" }));
+
+    const report = await queue.eraseData({
+      scope: { kind: ErasureKind.Tenant, tenantId: "default" },
+      keys: () => Promise.resolve({ roots: [], threads: [] }),
+    });
+
+    expect(report.erased).toEqual({ agboss_root_execution_queue: 1 });
+    expect(report.tombstoned).toEqual({ agboss_root_execution_queue: 1 });
+    expect(await rowsOf("SELECT execution_id FROM agboss_root_execution_queue")).toEqual([
+      { execution_id: "r-keyed" },
+    ]);
   });
 
   it("an enqueue waits for a holder of its tree's fence row (an erasure marking it), then reads it erased and writes nothing", async () => {

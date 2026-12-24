@@ -90,13 +90,13 @@ describe("wheresOf", () => {
     },
   };
 
-  it("a collection with every key: by its root, any execution, the owner — never by a thread a claim named", () => {
+  it("a collection with every key: by its root, any execution, the owner — and by the owner's threads only a row that names no owner", () => {
     expect(wheresOf("t_all", map, OWNER, reach)).toEqual([
       {
         sql: expect.stringMatching(
-          /^tenant_id = \? AND \(root_id IN \(SELECT .*\) OR exec_id IN \(SELECT .*\) OR owner_id = \?\)$/u,
+          /^tenant_id = \? AND \(root_id IN \(SELECT .*\) OR exec_id IN \(SELECT .*\) OR owner_id = \? OR \(thread_id IN \(SELECT .*\) AND COALESCE\(owner_id, ''\) = ''\)\)$/u,
         ),
-        values: ["a", '["r1"]', '["a/r1"]', "ann"],
+        values: ["a", '["r1"]', '["a/r1"]', "ann", '["th-1"]'],
       },
     ]);
   });
@@ -166,6 +166,20 @@ describe("erasedByMap", () => {
     expect((await rows()).map((row) => `${String(row.tenant_id)}/${String(row.owner_id)}`)).toEqual(
       ["a/bob", "b/ann"],
     );
+  });
+
+  it("deletes a row that names no owner in the owner's thread; another owner's there and one elsewhere stay", async () => {
+    await reset(
+      `('a', NULL, 'th-own', 'null', NULL, NULL), ('a', '', 'th-1', 'empty', NULL, NULL),
+       ('a', 'bob', 'th-own', 'bob', NULL, NULL), ('a', NULL, 'th-3', 'elsewhere', NULL, NULL),
+       ('b', NULL, 'th-own', 'tenant', NULL, NULL)`,
+    );
+    const map: DataMap = { collections: { t_rows: col({ ...keys, [Thread]: "thread_id" }) } };
+
+    const report = await erasedByMap(connectionTo(database.url()).pool, map, OWNER);
+
+    expect(report.erased).toEqual({ t_rows: 2 });
+    expect((await rows()).map((row) => row.note).sort()).toEqual(["bob", "elsewhere", "tenant"]);
   });
 
   it("a tombstone raises erased once (counted once, never again); a clear nulls every payload column once", async () => {

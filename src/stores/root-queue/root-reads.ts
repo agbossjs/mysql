@@ -2,6 +2,7 @@ import type { QueuedRootExecution } from "@agboss/core";
 import { z } from "zod";
 import type { MySqlPool } from "../../connection/pool.js";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
+import { Flag } from "../rows.js";
 import { rootOf } from "./root-rows.js";
 import { unreadClauseWithWaiting, unreadOnlyClause, type RootClaimCodecs } from "./root-claims.js";
 
@@ -66,10 +67,15 @@ export async function codecBlockedOf(
   return { count: Counted.parse(counted).n, rows: rows.map(rootOf) };
 }
 
-const SHADOWS = `SELECT tenant_id, execution_id FROM agboss_root_execution_queue
-  WHERE experiment_id = ? AND status = 'queued' AND is_shadow_dry_run = 1 FOR UPDATE`;
-const PINNED = `SELECT tenant_id, execution_id FROM agboss_root_execution_queue
-  WHERE experiment_id = ? AND status = 'queued' FOR UPDATE`;
+/**
+ * The queued roots of an experiment, in one order whoever asks; read without a lock, then each locked by its key: a locking
+ * read by the experiment would take the secondary index's entry before the row, the reverse of a claim, and deadlock with it.
+ */
+const OF_EXPERIMENT = `SELECT tenant_id, execution_id FROM agboss_root_execution_queue
+  WHERE experiment_id = ? AND status = 'queued' ORDER BY tenant_id, execution_id`;
+const LOCK_QUEUED = `SELECT is_shadow_dry_run AS is_shadow FROM agboss_root_execution_queue
+  WHERE tenant_id = ? AND execution_id = ? AND status = 'queued' FOR UPDATE`;
+const Shadow = z.object({ is_shadow: Flag.nullable() });
 const DELETE_ONE =
   "DELETE FROM agboss_root_execution_queue WHERE tenant_id = ? AND execution_id = ?";
 const UNPIN_ONE = `UPDATE agboss_root_execution_queue SET target_build_id = NULL
@@ -77,20 +83,19 @@ const UNPIN_ONE = `UPDATE agboss_root_execution_queue SET target_build_id = NULL
 
 /**
  * Releases the unstarted `targetBuildId`-pinned roots of an experiment back to `NULL` and drops its queued shadow roots
- * (agbossjs/agboss#1665, an experiment aborted); the number of rows it touched. Each row is locked, then written by its key.
+ * (agbossjs/agboss#1665, an experiment aborted); the number of rows it touched. A row claimed meanwhile is left.
  */
 export async function releasedForExperiment(
   client: Queryable,
   experimentId: string,
 ): Promise<number> {
   let touched = 0;
-  for (const row of await rowsOf(client, SHADOWS, [experimentId])) {
-    const key = Page.parse(row);
-    touched += await changesOf(client, DELETE_ONE, [key.tenant_id, key.execution_id]);
-  }
-  for (const row of await rowsOf(client, PINNED, [experimentId])) {
-    const key = Page.parse(row);
-    touched += await changesOf(client, UNPIN_ONE, [key.tenant_id, key.execution_id]);
+  for (const found of await rowsOf(client, OF_EXPERIMENT, [experimentId])) {
+    const { tenant_id, execution_id } = Page.parse(found);
+    const row = await firstRowOf(client, LOCK_QUEUED, [tenant_id, execution_id]);
+    if (row === undefined) continue;
+    const write = Shadow.parse(row).is_shadow === true ? DELETE_ONE : UNPIN_ONE;
+    touched += await changesOf(client, write, [tenant_id, execution_id]);
   }
   return touched;
 }
