@@ -31,12 +31,16 @@ export async function holding(
 
 /**
  * The lock is the connection's by its thread or by its transaction: a row it has just inserted is locked implicitly, and
- * the waiter that turns that lock into an explicit one is reported as the thread that made it.
+ * the waiter that turns that lock into an explicit one is reported as the thread that made it. The transaction is known by
+ * the table lock its own thread took, never by `information_schema.innodb_trx`: that is a cache the server refreshes only
+ * after 0.1 s with no read, so a poll without a pause (or another test's) keeps it as it was before the transaction began.
  */
 const BLOCKED_BY = `SELECT 1 FROM performance_schema.data_lock_waits waits
   LEFT JOIN performance_schema.threads blocker ON blocker.THREAD_ID = waits.BLOCKING_THREAD_ID
-  LEFT JOIN information_schema.innodb_trx held ON held.trx_id = waits.BLOCKING_ENGINE_TRANSACTION_ID
-  WHERE blocker.PROCESSLIST_ID = ? OR held.trx_mysql_thread_id = ? LIMIT 1`;
+  WHERE blocker.PROCESSLIST_ID = ? OR EXISTS (SELECT 1 FROM performance_schema.data_locks held
+    JOIN performance_schema.threads holder ON holder.THREAD_ID = held.THREAD_ID
+    WHERE held.ENGINE_TRANSACTION_ID = waits.BLOCKING_ENGINE_TRANSACTION_ID
+      AND held.LOCK_TYPE = 'TABLE' AND holder.PROCESSLIST_ID = ?) LIMIT 1`;
 
 /** The statements of this database that wait for a row's lock, each once, whoever holds it. */
 const WAITING = `SELECT COUNT(DISTINCT waits.REQUESTING_ENGINE_TRANSACTION_ID) AS waiting
