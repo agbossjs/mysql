@@ -61,8 +61,10 @@ describe("ensureSnapshot", () => {
     await builds.ensureSnapshot(SNAPSHOT);
     await builds.ensureSnapshot({ ...SNAPSHOT, payload: "another" });
 
-    const { application: _, ...saved } = SNAPSHOT;
-    expect(await builds.listSnapshots(APP)).toEqual([saved]);
+    const { snapshotHash, snapshotFormatVersion, payload } = SNAPSHOT;
+    expect(await builds.listSnapshots(APP)).toEqual([
+      { snapshotHash, snapshotFormatVersion, payload },
+    ]);
     expect(await builds.listBuilds(APP)).toEqual(ranks);
   });
 

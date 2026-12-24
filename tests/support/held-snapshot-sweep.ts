@@ -23,7 +23,7 @@ export async function heldOpen(
   const committed = new Promise<void>((resolve) => {
     commit = resolve;
   });
-  let entered = (_id: number): void => undefined;
+  let entered: (id: number) => void = () => undefined;
   const session = new Promise<number>((resolve) => {
     entered = resolve;
   });
