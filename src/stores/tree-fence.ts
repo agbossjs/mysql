@@ -60,6 +60,22 @@ export async function lockedFence(
   return firstRowOf(client, read, keyOf(tree));
 }
 
+/**
+ * The tree's row read with `columns` under the share lock, or `undefined` when it has none — and then none is left: the
+ * key is locked by a row seeded and deleted in the caller's transaction (its exclusive lock lasts to the commit), so a
+ * writer of a mark waits for the commit all the same. For a write that is no claim (a queued root, agbossjs/agboss#1614):
+ * a fence row left behind would name a tree that never ran.
+ */
+export async function heldFence(client: Queryable, tree: Tree, columns: string): Promise<unknown> {
+  const read = `SELECT ${columns} FROM agboss_tree_fences ${TREE_WHERE} ${SHARE_LOCK}`;
+  const found = await firstRowOf(client, read, keyOf(tree));
+  if (found !== undefined) return found;
+  if (!(await insertedUnlessDuplicate(client, SEED_SHARED, keyOf(tree))))
+    return firstRowOf(client, read, keyOf(tree));
+  await changesOf(client, `DELETE FROM agboss_tree_fences ${TREE_WHERE}`, keyOf(tree));
+  return undefined;
+}
+
 /** Seeds the tree's fence row when there is none, and locks it for writing. */
 export async function seedFence(client: Queryable, tree: Tree): Promise<void> {
   await lockedFence(client, tree, "1 AS one", WRITE_LOCK);
