@@ -11,6 +11,7 @@ import { revealing } from "../support/application-context.js";
 import {
   freshDatabase,
   laterFile,
+  laterVersion,
   leaseOf,
   migrationsFolder,
   NEWEST,
@@ -44,6 +45,8 @@ const STEPS = [
   { version: 1, name: "baseline_0_1_3", safety: StopRequired, minReaderVersion: 0 },
   { version: 2, name: "0_1_3_steer_fence", safety: OnlineSafe, minReaderVersion: 1 },
   { version: 3, name: "0_1_4_build_is_worker", safety: OnlineSafe, minReaderVersion: 2 },
+  { version: 4, name: "0_1_4_root_execution_queue", safety: StopRequired, minReaderVersion: 4 },
+  { version: 5, name: "0_1_4_execution_stream", safety: StopRequired, minReaderVersion: 5 },
 ];
 
 describe("the schema report", () => {
@@ -87,9 +90,19 @@ describe("the schema report", () => {
 
   it("a database that misses only online-safe steps is online-safe, and an interrupted migration is a pending step of its own safety", async () => {
     const url = await freshDatabase();
-    const upToSteer = migrationsFolder({ "0003_0_1_4_build_is_worker.sql": null });
+    // the package as it was before its first step that stops the instances
+    const stopping = {
+      "0004_0_1_4_root_execution_queue.sql": null,
+      "0005_0_1_4_execution_stream.sql": null,
+    };
+    const files = migrationsIn(migrationsFolder(stopping));
+    const upToSteer = migrationsFolder({ ...stopping, "0003_0_1_4_build_is_worker.sql": null });
     await migrateWith({ url }, migrationsIn(upToSteer));
     expect(await inspectedSchema({ url })).toMatchObject({
+      pending: STEPS.slice(2),
+      rollout: "stop-required",
+    });
+    expect(await inspectedSchema({ url }, files)).toMatchObject({
       appliedVersion: 2,
       pending: [STEPS[2]],
       rollout: "online-safe",
@@ -100,7 +113,7 @@ describe("the schema report", () => {
       `INSERT INTO agboss_migrations VALUES (3, '${worker?.name ?? ""}', '${worker?.checksum ?? ""}', 'applying', 0, NULL)`,
     ]);
 
-    expect(await inspectedSchema({ url })).toMatchObject({
+    expect(await inspectedSchema({ url }, files)).toMatchObject({
       appliedVersion: 2,
       applied: [STEPS[0], STEPS[1]],
       pending: [STEPS[2]],
@@ -117,11 +130,16 @@ describe("the schema report", () => {
 
     expect(stopping).toMatchObject({ rollout: "stop-required", appliedVersion: NEWEST });
     expect(stopping.pending).toEqual([
-      { version: 4, name: "later", safety: StopRequired, minReaderVersion: 4 },
+      {
+        version: laterVersion(),
+        name: "later",
+        safety: StopRequired,
+        minReaderVersion: laterVersion(),
+      },
     ]);
     expect(online.rollout).toBe("online-safe");
     expect(online.pending).toEqual([
-      { version: 4, name: "later", safety: OnlineSafe, minReaderVersion: 3 },
+      { version: laterVersion(), name: "later", safety: OnlineSafe, minReaderVersion: 3 },
     ]);
   });
 
@@ -129,7 +147,7 @@ describe("the schema report", () => {
     const url = await freshDatabase();
     await migrateWith({ url }, annotated());
     expect(await inspectedSchema({ url })).toMatchObject({
-      appliedVersion: 4,
+      appliedVersion: laterVersion(),
       expectedVersion: NEWEST,
       rollout: "too-new",
     });

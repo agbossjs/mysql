@@ -9,6 +9,7 @@ import {
   freshDatabase,
   historyRowsOf,
   laterFile,
+  laterVersion,
   migrationsFolder,
   PACKAGE_APPLIED,
   PACKAGE_HISTORY,
@@ -59,7 +60,7 @@ describe("onlineOnly", () => {
 
     const report = await migrateWith({ url, onlineOnly: true }, annotated());
 
-    expect(report.applied).toEqual([{ version: 4, name: "later" }]);
+    expect(report.applied).toEqual([{ version: laterVersion(), name: "later" }]);
   });
 
   it("never refuses a new database: nobody reads an older schema there", async () => {
@@ -102,11 +103,14 @@ describe("dryRun", () => {
     await migrateMySql({ url });
 
     const dry = await migrateWith({ url, dryRun: true }, annotated());
-    expect(dry).toMatchObject({ dryRun: true, applied: [{ version: 4, name: "later" }] });
+    expect(dry).toMatchObject({
+      dryRun: true,
+      applied: [{ version: laterVersion(), name: "later" }],
+    });
     expect(await historyRowsOf(url)).toEqual(PACKAGE_HISTORY);
 
     const real = await migrateWith({ url }, annotated());
-    expect(real.applied).toEqual([{ version: 4, name: "later" }]);
+    expect(real.applied).toEqual([{ version: laterVersion(), name: "later" }]);
     expect(real.dryRun).toBeUndefined();
   });
 
