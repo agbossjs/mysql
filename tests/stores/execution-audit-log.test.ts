@@ -89,6 +89,34 @@ describe("MySqlExecutionAuditLogRepository", () => {
     expect(found[2]).not.toHaveProperty("observedToken");
   });
 
+  it("agbossjs/agboss#1611: the traceparent of a takeover and of a hand-over round-trips; one that is none is read as absent", async () => {
+    const events = eventsOn();
+    const traceparent = `00-${"a1".repeat(16)}-${"b2".repeat(8)}-01`;
+    const malformed = [
+      `01-${"a1".repeat(16)}-${"b2".repeat(8)}-01`,
+      `00-${"0".repeat(32)}-${"b2".repeat(8)}-01`,
+      `00-${"a1".repeat(16)}-${"0".repeat(16)}-01`,
+      `00-${"A1".repeat(16)}-${"b2".repeat(8)}-01`,
+      `x${traceparent}`,
+      `${traceparent}-more`,
+    ];
+    const plain = takeover("root-trace", "2026-01-05T09:00:00.001Z");
+    await events.save({ ...plain, traceparent });
+    await events.save({ ...handedOver("root-trace"), traceparent });
+    for (const value of malformed)
+      await events.save({ ...takeover("root-malformed", plain.occurredAt), traceparent: value });
+
+    const readOf = (root: string) =>
+      events.findAllByTenantIdAndRootExecutionIdOrderByOccurredAt("acme", root);
+    expect(await readOf("root-trace")).toEqual([
+      { ...plain, traceparent },
+      { ...handedOver("root-trace"), traceparent },
+    ]);
+    const read = await readOf("root-malformed");
+    expect(read).toHaveLength(malformed.length);
+    for (const row of read) expect(row).toEqual(takeover("root-malformed", plain.occurredAt));
+  });
+
   it("rows are found by their root, not by the execution they are about (a child's row is its root's)", async () => {
     const events = eventsOn();
     await events.save(fenced("root-child"));
