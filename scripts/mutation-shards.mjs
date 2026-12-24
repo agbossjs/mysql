@@ -63,6 +63,8 @@ export const SHARDS = {
       "src/stores/fenced-effects/*.ts",
       "src/connection/ambient.ts",
       "src/stores/key-entry.ts",
+      // the lock on both digests of a business key while a secret is replaced (agbossjs/agboss#1628)
+      "src/stores/business-key-digests.ts",
       "src/stores/duplicate.ts",
       "src/stores/mysql-outbound-call.repository.ts",
       "src/stores/mysql-outbound-call-pages.ts",

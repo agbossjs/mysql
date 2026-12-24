@@ -14,8 +14,10 @@ import { insertedUnlessDuplicate } from "./duplicate.js";
  * shared locks would deadlock.
  *
  * The global lock order of a transaction that takes more than one (agbossjs/postgres#92,
- * agbossjs/mysql#2 spec 2): the child's lease row, `agboss_fenced_effect_marks`, this row, the
- * thread's lock; the root lease's token is read by a plain unlocked `SELECT`, never locked from here.
+ * agbossjs/mysql#2 spec 2): the child's lease row, `agboss_fenced_effect_marks`, an effect's business
+ * key (each digest of it, `business-key-digests.ts`), this row, the thread's lock, a call's business
+ * key (the same, under lock rows of its own); the root lease's token is read by a plain unlocked
+ * `SELECT`, never locked from here. A queued root's business key is the first lock of its transaction.
  */
 
 export type Tree = Pick<ExecutionTree, "tenantId" | "rootExecutionId">;

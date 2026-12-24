@@ -1,6 +1,7 @@
 import type { EnqueueRootOutcome, QueuedRootExecution } from "@agboss/core";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
+import { digestsOf, lockDigests, LockOwner, lockNamesOf } from "../business-key-digests.js";
 import { isDuplicateKey } from "../duplicate.js";
 import { Flag } from "../rows.js";
 import { heldFence } from "../tree-fence.js";
@@ -120,12 +121,28 @@ async function inserted(
   };
 }
 
+/**
+ * While a secret is replaced (agbossjs/agboss#1628) the unique index orders the writers of one digest only: both digests of
+ * the root's key are locked, first of all, so of two instances that write under different secrets one queues the root and
+ * the other reads it. A key with one digest takes no lock.
+ */
+async function lockedKey(client: Queryable, root: QueuedRootExecution): Promise<void> {
+  const digests = digestsOf(root.idempotencyKeyDigest, root.previousKeyDigest);
+  if (digests.length > 1)
+    await lockDigests(
+      client,
+      { tenantId: root.tenantId, name: LockOwner.Root },
+      lockNamesOf(LockOwner.Root, digests),
+    );
+}
+
 /** Saves `root` as `Queued` unless its tree was erased or it is a replay; run inside a transaction. */
 export async function savedRoot(
   client: Queryable,
   root: QueuedRootExecution,
   now: number,
 ): Promise<EnqueueRootOutcome> {
+  await lockedKey(client, root);
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
     const outcome = (await decided(client, root, now)) ?? (await inserted(client, root));
     if (outcome !== undefined) return outcome;

@@ -7,6 +7,7 @@ import {
 } from "@agboss/core/stores";
 import { z } from "zod";
 import { changesOf, firstRowOf, type Queryable } from "../../connection/query.js";
+import { digestsOf, lockDigests } from "../business-key-digests.js";
 import { MARK_WHERE } from "../fence.js";
 import { Flag, jsonOf, valueOfJson } from "../rows.js";
 
@@ -33,20 +34,11 @@ const keysOf = (key: EffectKey): readonly (string | null)[] => [
   key.threadId ?? null,
 ];
 
-/**
- * The lock of a business key's writers: its row of `agboss_fenced_effect_business_locks`, seeded and
- * locked exclusively by one statement (an `INSERT … ON DUPLICATE KEY UPDATE` takes the row's
- * exclusive lock whether it inserts it or finds it) — after the lease row and the mark, before the
- * tree's fence row (the global order). A constant of its own, so the mutation shard drops it.
- */
-const LOCK_BUSINESS_KEY = `INSERT INTO agboss_fenced_effect_business_locks (tenant_id, name, business_key)
-  VALUES (?, ?, ?) AS incoming ON DUPLICATE KEY UPDATE business_key = incoming.business_key`;
-
 /** A step key's result row: by the hashes of its keys, the keys compared too. */
 const STEP_WHERE = `${MARK_WHERE}
   AND idempotency_hash = UNHEX(SHA2(?, 256)) AND idempotency_key = ? AND name = ?`;
 
-/** The row of `key`: by its step, or by its tenant, name and business key (the business key locked first). */
+/** The row of `key`: by its step, or by its tenant, name and business key (the business key locked first, under each digest of it). */
 export async function storedRowOf(client: Queryable, key: EffectKey): Promise<unknown> {
   if (key.businessKey === undefined)
     return firstRowOf(
@@ -54,19 +46,19 @@ export async function storedRowOf(client: Queryable, key: EffectKey): Promise<un
       `SELECT token, result, erased FROM agboss_fenced_effect_results ${STEP_WHERE}`,
       [key.scopeKey, key.scopeKey, key.idempotencyKey, key.idempotencyKey, key.name],
     );
-  await changesOf(client, LOCK_BUSINESS_KEY, [key.tenantId, key.name, key.businessKey]);
-  const read = (businessKey: string) =>
-    firstRowOf(
+  // after the lease row and the mark, before the tree's fence row (the global order)
+  const digests = digestsOf(key.businessKey, key.previousBusinessKey);
+  await lockDigests(client, key, digests);
+  for (const digest of digests) {
+    const found = await firstRowOf(
       client,
       `SELECT token, result, erased, fingerprint, origin FROM agboss_fenced_effect_business_results
        WHERE tenant_id = ? AND name = ? AND business_key = ?`,
-      [key.tenantId, key.name, businessKey],
+      [key.tenantId, key.name, digest],
     );
-  const found = await read(key.businessKey);
-  // after a rotation of the idempotency secret: the row of the previous digest (#1317d)
-  return found === undefined && key.previousBusinessKey !== undefined
-    ? read(key.previousBusinessKey)
-    : found;
+    if (found !== undefined) return found;
+  }
+  return undefined;
 }
 
 /** Writes `key`'s result `text` under its token at `now` (ms), in the table of its kind. */
