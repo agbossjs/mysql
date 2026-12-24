@@ -88,7 +88,8 @@ export async function keyAt(
   const lease = await instance.leases.acquire(tenantId, root, hours(1));
   if (lease === undefined) throw new Error(`the lease of ${root} is held`);
   return effectKeyForTesting({
-    scopeKey: `${tenantId}:${root}`,
+    // the public format of a scope key: each part URI-encoded, and a root here is named after its steps
+    scopeKey: `${encodeURIComponent(tenantId)}:${encodeURIComponent(root)}`,
     tenantId,
     leaseExecutionId: root,
     token: lease.token,
