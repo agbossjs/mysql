@@ -42,6 +42,16 @@ const base = {
   holderInstanceId: z.string(),
 };
 
+/**
+ * The W3C `traceparent` of the span a takeover or a hand-over row was at (agbossjs/agboss#1611): version 00, lowercase hex, no
+ * all-zero id. As in the core's own stores, a value that is none is read as absent, never a refusal of the row.
+ */
+const Traceparent = z
+  .string()
+  .regex(/^00-(?!0{32}-)[0-9a-f]{32}-(?!0{16}-)[0-9a-f]{16}-[0-9a-f]{2}$/u)
+  .optional()
+  .catch(undefined);
+
 const Takeover = z.strictObject({
   ...base,
   kind: z.literal(ExecutionAuditEventKind.Takeover),
@@ -49,6 +59,7 @@ const Takeover = z.strictObject({
   previousHolderInstanceId: z.string().optional(),
   previousToken: z.number().int().optional(),
   checkpointId: z.string().optional(),
+  traceparent: Traceparent,
 });
 
 const HandedOver = z.strictObject({
@@ -58,6 +69,7 @@ const HandedOver = z.strictObject({
   site: z.enum(HandOverSite),
   step: Step,
   observedToken: z.number().int().optional(),
+  traceparent: Traceparent,
 });
 
 const IdempotencyRun = z.strictObject({

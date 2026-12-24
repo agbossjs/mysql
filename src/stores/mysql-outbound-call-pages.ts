@@ -34,7 +34,8 @@ const PagedRow = z.object({ id: z.string(), record: z.string() });
 /**
  * A page of a tenant's calls in `status`: keyset on the auto-increment `id` — a row keeps its id
  * while it lives, an id is never reused — on the index `(tenant_id, status, id)`; the cursor is the
- * page's last id, as text.
+ * page's last id, as text. The order names the column by its table: a bare `id` is the select's text of the same name, whose
+ * order is 1, 10, 9 and would skip calls.
  */
 export async function callsPageOf(
   pool: Queryable,
@@ -45,7 +46,7 @@ export async function callsPageOf(
   const rows = await rowsOf(
     pool,
     `SELECT CAST(id AS CHAR) AS id, record FROM agboss_outbound_calls
-     WHERE tenant_id = ? AND status = ? AND id > CAST(? AS UNSIGNED) ORDER BY id LIMIT ?`,
+     WHERE tenant_id = ? AND status = ? AND id > CAST(? AS UNSIGNED) ORDER BY agboss_outbound_calls.id LIMIT ?`,
     [tenantId, status, cursor === undefined ? "0" : idOfCursor(cursor), limit + 1],
   );
   const page = rows.slice(0, limit).map((row) => PagedRow.parse(row));

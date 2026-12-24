@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { migrationsIn } from "../../src/migrations/files.js";
-import { laterFile, migrationsFolder } from "../support/migrations.js";
+import { laterFile, laterVersion, migrationsFolder, NEWEST } from "../support/migrations.js";
 
 /**
  * The folder's listing order is the file system's (APFS sorts by name, ext4 by hash): the migrations
@@ -18,6 +18,10 @@ describe("the package's migration files, listed out of order", () => {
       [laterFile("after_it", 2)]: "SELECT 1;\n",
     });
 
-    expect(migrationsIn(folder).map((file) => file.version)).toEqual([1, 2, 3, 4]);
+    expect(migrationsIn(folder).map((file) => file.version)).toEqual([
+      ...Array.from({ length: NEWEST }, (_, at) => at + 1),
+      laterVersion(1),
+      laterVersion(2),
+    ]);
   });
 });
