@@ -8,7 +8,9 @@ import { VirtualClock } from "@agboss/core/testing";
 import mysql from "mysql2/promise";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MySqlConnection } from "../../src/connection/mysql-connection.js";
+import { firstRowOf } from "../../src/connection/query.js";
 import { MySqlRootExecutionQueueRepository } from "../../src/stores/mysql-root-execution-queue.repository.js";
+import { savedRoot } from "../../src/stores/root-queue/root-save.js";
 import { onDatabase, testDatabase, truncateAll } from "../support/database.js";
 import { blockedBy, holding, type Holder } from "./queue-lock-support.js";
 import { impatientConnection } from "./impatient-pool.js";
@@ -262,6 +264,44 @@ describe("a withdrawal and an enqueue wait for what they must", () => {
     ]);
     const erasure = await transaction(
       "UPDATE agboss_tree_fences SET erased_at = 1 WHERE tenant_id = 'default' AND root_execution_id = 'r-1'",
+    );
+    const enqueued = queue.enqueue(root("r-1"));
+
+    expect(await blockedBy(database.url(), erasure.id, enqueued)).toBe(true);
+    await erasure.commit();
+
+    expect(await enqueued).toEqual({ kind: "erased" });
+    expect(await rowsOf("SELECT execution_id FROM agboss_root_execution_queue")).toEqual([]);
+  });
+
+  it("an erasure waits for an enqueue of a root that has no fence row, and the enqueue leaves none", async () => {
+    const connection = new MySqlConnection({ url: database.url(), tablePrefix: "", poolSize: 2 });
+    open.connections.push(connection);
+    const seen: { waited?: boolean; marked?: Promise<Holder> } = {};
+    const outcome = await connection.pool.inTransaction(async (session) => {
+      const saved = await savedRoot(session, root("r-1"), Date.now());
+      const id = Number(
+        Reflect.get(Object(await firstRowOf(session, "SELECT CONNECTION_ID() AS id")), "id"),
+      );
+      seen.marked = holding(
+        database.url(),
+        "INSERT INTO agboss_tree_fences (tenant_id, root_execution_id, erased_at) VALUES ('default', 'r-1', 1) ON DUPLICATE KEY UPDATE erased_at = 1",
+      );
+      seen.waited = await blockedBy(database.url(), id, seen.marked);
+      return saved;
+    });
+    const eraser = await seen.marked;
+    if (eraser !== undefined) await eraser.end();
+
+    expect(outcome.kind).toBe("enqueued");
+    expect(seen.waited).toBe(true);
+    expect(await rowsOf("SELECT root_execution_id FROM agboss_tree_fences")).toEqual([]);
+  });
+
+  it("an enqueue behind an erasure that marks a tree with no fence row yet takes its row back", async () => {
+    const queue = queueOf();
+    const erasure = await transaction(
+      "INSERT INTO agboss_tree_fences (tenant_id, root_execution_id, erased_at) VALUES ('default', 'r-1', 1)",
     );
     const enqueued = queue.enqueue(root("r-1"));
 

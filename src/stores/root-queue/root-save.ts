@@ -3,7 +3,7 @@ import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
 import { isDuplicateKey } from "../duplicate.js";
 import { Flag } from "../rows.js";
-import { lockedFence, SHARE_LOCK } from "../tree-fence.js";
+import { heldFence } from "../tree-fence.js";
 import { BY_KEY, INSERT, rootOf, valuesOf } from "./root-rows.js";
 
 /**
@@ -88,27 +88,31 @@ async function decided(
   return keyedOutcome(client, root, now);
 }
 
+/** Takes back the insert of a root whose tree was erased meanwhile. */
+const TAKE_BACK =
+  "DELETE FROM agboss_root_execution_queue WHERE tenant_id = ? AND execution_id = ?";
+
 /**
- * The insert, behind the tree's fence row read shared (seeded when there is none): an erasure marks the same row exclusively,
- * so it either waits for this transaction's commit — and then reaches the row — or has already marked it, which is read here.
+ * The insert, then the tree's fence held to the commit (`heldFence`): an erasure marks the same key exclusively, so it
+ * either waits for this transaction's commit — and then reaches the row — or has already marked it, which is read here and
+ * the row taken back. The insert goes first: of the writers of one root only one is ever at the fence.
  * `undefined` when another writer inserted the root or its key first.
  */
 async function inserted(
   client: Queryable,
   root: QueuedRootExecution,
 ): Promise<EnqueueRootOutcome | undefined> {
-  const fence = await lockedFence(
-    client,
-    { tenantId: root.tenantId, rootExecutionId: root.executionId },
-    "erased_at IS NOT NULL AS is_erased",
-    SHARE_LOCK,
-  );
-  if (ErasedRow.parse(fence).is_erased) return { kind: "erased" };
   try {
     await changesOf(client, INSERT, valuesOf(root));
   } catch (error) {
     if (isDuplicateKey(error)) return undefined;
     throw error;
+  }
+  const tree = { tenantId: root.tenantId, rootExecutionId: root.executionId };
+  const fence = await heldFence(client, tree, "erased_at IS NOT NULL AS is_erased");
+  if (fence !== undefined && ErasedRow.parse(fence).is_erased) {
+    await changesOf(client, TAKE_BACK, [root.tenantId, root.executionId]);
+    return { kind: "erased" };
   }
   return {
     kind: "enqueued",
