@@ -74,6 +74,7 @@ export class StopItemFinish {}
   name: "stop-item-workflow",
   version: "1.0.0",
   historyTtl: Ttl.Forever,
+  runTtl: hours(24),
   placement: ChildPlacement.AnyWorker,
   flow: [onStart(StopItemStart).toAction(StopHoldAction).toFinish(StopItemFinish)],
 })
@@ -112,6 +113,7 @@ export class StopBatchFinish {}
   name: "stop-batch-workflow",
   version: "1.0.0",
   historyTtl: Ttl.Forever,
+  runTtl: hours(24),
   executionLimits: { maxConcurrency: 30 },
   flow: [
     onStart(StopBatchStart)
