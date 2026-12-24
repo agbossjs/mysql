@@ -12,6 +12,7 @@ import { MySqlRootExecutionQueueRepository } from "../../src/stores/mysql-root-e
 import { testDatabase, truncateAll } from "../support/database.js";
 import { heldOpen, holdSnapshotSweep } from "../support/held-snapshot-sweep.js";
 import { connectionTo } from "../support/record-stores.js";
+import { RecordingLogger } from "../support/recording-logger.js";
 import { TestApplicationContext } from "../support/application-context.js";
 
 const database = testDatabase();
@@ -47,7 +48,12 @@ function instance() {
   return {
     connection,
     builds: mysqlBuildStore(() => connection.pool, clock),
-    queue: new MySqlRootExecutionQueueRepository(connection, clock, new TestApplicationContext()),
+    queue: new MySqlRootExecutionQueueRepository(
+      connection,
+      clock,
+      new TestApplicationContext(),
+      new RecordingLogger(),
+    ),
   };
 }
 
