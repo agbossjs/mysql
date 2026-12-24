@@ -95,6 +95,7 @@ import { IdGenerator } from '@agboss/core';
 import type { InterruptMode } from '@agboss/core';
 import { LatestByStepCheckpointSaver } from '@agboss/core/stores';
 import { LedgerEntry } from '@agboss/core';
+import { Logger } from '@agboss/core';
 import { MeshRequestKey } from '@agboss/core';
 import { MeshRequestRecord } from '@agboss/core';
 import { MeshRequestRepository } from '@agboss/core';
@@ -560,11 +561,10 @@ export class MySqlExecutionRecordRepository extends ExecutionRecordRepository {
 
 // @public
 export class MySqlExecutionStreamRepository extends ExecutionStreamRepository {
-    constructor(connection: MySqlConnection);
+    constructor(connection: MySqlConnection, clock: Clock, logger: Logger);
     // (undocumented)
     appendBatch(tree: ExecutionStreamTreeKey, events: readonly Omit<SequencedExecutionEvent, "sequence">[], options: ExecutionStreamAppendOptions): Promise<number>;
     static readonly dataMap: DataMap;
-    // (undocumented)
     deleteExpired(cutoff: Date, isEnded: EndedTree): Promise<number>;
     readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     readonly holdsDataOf: (tree: ProbedTree) => Promise<boolean>;
@@ -952,7 +952,7 @@ export class MySqlRateLimitRepository extends RateLimitRepository {
 
 // @public
 export class MySqlRootExecutionQueueRepository extends RootExecutionQueueRepository {
-    constructor(connection: MySqlConnection, clock: Clock, applicationContext: ApplicationContext);
+    constructor(connection: MySqlConnection, clock: Clock, applicationContext: ApplicationContext, logger: Logger);
     // (undocumented)
     claimNextQueued(eligibility?: RootClaimEligibility, codecs?: RootClaimCodecs): Promise<QueuedRootExecution | undefined>;
     // (undocumented)
@@ -964,7 +964,6 @@ export class MySqlRootExecutionQueueRepository extends RootExecutionQueueReposit
     // (undocumented)
     countByStatus(): Promise<RootExecutionQueueCounts>;
     static readonly dataMap: DataMap;
-    // (undocumented)
     deleteExpiredBefore(cutoff: Date): Promise<number>;
     // (undocumented)
     enqueue(root: QueuedRootExecution): Promise<EnqueueRootOutcome>;
@@ -1304,7 +1303,6 @@ export const SUPPORTED_MYSQL = "MySQL 8.0.22 or later (8.0.x, 8.4 LTS)";
 // src/stores/mysql-execution-stream.repository.ts - (ae-undocumented) Missing documentation for "ping".
 // src/stores/mysql-execution-stream.repository.ts - (ae-undocumented) Missing documentation for "appendBatch".
 // src/stores/mysql-execution-stream.repository.ts - (ae-undocumented) Missing documentation for "readAfter".
-// src/stores/mysql-execution-stream.repository.ts - (ae-undocumented) Missing documentation for "deleteExpired".
 // src/stores/mysql-execution-tree.repository.ts - (ae-undocumented) Missing documentation for "ping".
 // src/stores/mysql-execution-tree.repository.ts - (ae-undocumented) Missing documentation for "saveIfAbsentInTree".
 // src/stores/mysql-execution-tree.repository.ts - (ae-undocumented) Missing documentation for "findByIdInTree".
@@ -1400,7 +1398,6 @@ export const SUPPORTED_MYSQL = "MySQL 8.0.22 or later (8.0.x, 8.4 LTS)";
 // src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "withdrawQueuedByExecutionId".
 // src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "releasePinnedBuildForExperiment".
 // src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "findRunningByStatus".
-// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "deleteExpiredBefore".
 // src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "countByStatus".
 // src/stores/root-queue/root-claims.ts - (ae-undocumented) Missing documentation for "RootClaimCodecs".
 

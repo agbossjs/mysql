@@ -63,8 +63,8 @@ describe("the cost of the sweep", () => {
     const swept = await queue.deleteExpiredBefore(LONG_AGO);
     const elapsed = performance.now() - from;
 
-    console.log(
-      `[sweep-volume] a sweep over ${String(KEPT)} kept roots took ${elapsed.toFixed(0)} ms`,
+    process.stdout.write(
+      `[sweep-volume] a sweep over ${String(KEPT)} kept roots took ${elapsed.toFixed(0)} ms\n`,
     );
     expect(swept).toBe(0);
     expect(logger.entries).toEqual([]);

@@ -113,10 +113,10 @@ async function plantedErased(count: number): Promise<void> {
 const streamRoots = async () => ({
   heads: (
     await rowsOf("SELECT root_execution_id AS root FROM agboss_execution_stream_heads ORDER BY 1")
-  ).map((row) => row["root"]),
+  ).map((row) => row.root),
   events: (
     await rowsOf("SELECT root_execution_id AS root FROM agboss_execution_stream_events ORDER BY 1")
-  ).map((row) => row["root"]),
+  ).map((row) => row.root),
 });
 
 describe("the sweep finishes an erasure an older version ran", () => {
