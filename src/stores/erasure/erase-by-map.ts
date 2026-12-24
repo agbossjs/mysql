@@ -234,10 +234,11 @@ export async function erasedByMap(
       notSelected.push(name);
       continue;
     }
-    let count = 0;
-    for (const where of wheres) count += await applied(database, { name, collection }, where);
+    // first, as they are erased, not tombstoned: a tombstone written on them before would count them twice
     const gone = await deletedAnyway(database, { name, collection }, wheres);
     if (gone > 0) report.erased[name] = gone;
+    let count = 0;
+    for (const where of wheres) count += await applied(database, { name, collection }, where);
     reportOf(report, collection.erasure)[name] = count;
   }
   return { ...report, notSelected };
