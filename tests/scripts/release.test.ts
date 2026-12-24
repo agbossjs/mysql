@@ -163,4 +163,17 @@ describe("the release workflow", () => {
     expect(workflow).toMatch(/npm publish --provenance --access public/u);
     expect(workflow).not.toMatch(/OIDC|11\.5\.1/u);
   });
+
+  it("builds the dry run on the pinned core, a commit of it too, before the package is built", () => {
+    const dryRun = workflow.slice(
+      workflow.indexOf("\n  dry-run:"),
+      workflow.indexOf("\n  publish:"),
+    );
+    const steps = ["ref: ${{ steps.pin.outputs.sha }}", "npm ci", "npm run pack:framework"];
+    const order = [...steps, "npm run install:packed", "run: npm run build"].map((step) =>
+      dryRun.indexOf(step),
+    );
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
 });
