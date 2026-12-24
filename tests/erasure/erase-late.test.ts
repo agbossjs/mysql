@@ -4,10 +4,8 @@
  * the cutoff and whether or not the tree ended, says how much it found, and finds nothing the second time.
  */
 import {
-  ApplicationContext,
   ExecutionRecordStatus,
   LogLevel,
-  type HostContext,
   type QueuedRootExecution,
   type SequencedExecutionEvent,
 } from "@agboss/core";
@@ -16,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MySqlConnection } from "../../src/connection/mysql-connection.js";
 import { MySqlExecutionStreamRepository } from "../../src/stores/mysql-execution-stream.repository.js";
 import { MySqlRootExecutionQueueRepository } from "../../src/stores/mysql-root-execution-queue.repository.js";
+import { TestApplicationContext } from "../support/application-context.js";
 import { onDatabase, testDatabase, truncateAll } from "../support/database.js";
 import { RecordingLogger } from "../support/recording-logger.js";
 
@@ -26,20 +25,6 @@ const open: MySqlConnection[] = [];
 afterEach(async () => {
   for (const connection of open.splice(0)) await connection.onDestroy();
 });
-
-class TestContext extends ApplicationContext {
-  readonly name = "mysql-test-application";
-  readonly version = "1.0.0";
-  readonly instanceId = "instance-1";
-  readonly startedAt = new Date("2026-01-05T09:00:00.000Z");
-  readonly profiles: ApplicationContext["profiles"] = ["test"];
-  readonly host: HostContext = {
-    hostname: "test-host",
-    pid: 1,
-    platform: "linux",
-    runtimeVersion: "v22.13.0",
-  };
-}
 
 const rowsOf = async (sql: string): Promise<Record<string, unknown>[]> =>
   (await onDatabase(database.url(), [sql]))[0] as Record<string, unknown>[];
@@ -97,7 +82,12 @@ function stores() {
   const clock = new VirtualClock();
   return {
     logger,
-    queue: new MySqlRootExecutionQueueRepository(connection, clock, new TestContext(), logger),
+    queue: new MySqlRootExecutionQueueRepository(
+      connection,
+      clock,
+      new TestApplicationContext(),
+      logger,
+    ),
     streams: new MySqlExecutionStreamRepository(connection, clock, logger),
   };
 }

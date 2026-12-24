@@ -2,12 +2,12 @@
  * agbossjs/agboss#1628 — what a sweep of the root queue costs. It has no index of the erased trees: it looks at the roots that
  * are kept and at the fence of each by its key. A file of its own: no mutation shard runs it. The time is printed.
  */
-import { ApplicationContext, type HostContext } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_COMMAND_TIMEOUT } from "../../src/connection/settings.js";
 import { MySqlConnection } from "../../src/connection/mysql-connection.js";
 import { MySqlRootExecutionQueueRepository } from "../../src/stores/mysql-root-execution-queue.repository.js";
+import { TestApplicationContext } from "../support/application-context.js";
 import { onDatabase, testDatabase, truncateAll } from "../support/database.js";
 import { RecordingLogger } from "../support/recording-logger.js";
 
@@ -18,20 +18,6 @@ const open: MySqlConnection[] = [];
 afterEach(async () => {
   for (const connection of open.splice(0)) await connection.onDestroy();
 });
-
-class TestContext extends ApplicationContext {
-  readonly name = "mysql-test-application";
-  readonly version = "1.0.0";
-  readonly instanceId = "instance-1";
-  readonly startedAt = new Date("2026-01-05T09:00:00.000Z");
-  readonly profiles: ApplicationContext["profiles"] = ["test"];
-  readonly host: HostContext = {
-    hostname: "test-host",
-    pid: 1,
-    platform: "linux",
-    runtimeVersion: "v22.13.0",
-  };
-}
 
 const rowsOf = async (sql: string): Promise<Record<string, unknown>[]> =>
   (await onDatabase(database.url(), [sql]))[0] as Record<string, unknown>[];
@@ -47,7 +33,12 @@ function rootQueue() {
   const clock = new VirtualClock();
   return {
     logger,
-    queue: new MySqlRootExecutionQueueRepository(connection, clock, new TestContext(), logger),
+    queue: new MySqlRootExecutionQueueRepository(
+      connection,
+      clock,
+      new TestApplicationContext(),
+      logger,
+    ),
   };
 }
 
