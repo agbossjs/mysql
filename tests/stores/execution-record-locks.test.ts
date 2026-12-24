@@ -234,8 +234,8 @@ describe("pruning and the run's single record are the tenant's own", () => {
     const queued = (tenantId: string, runId: string | null) =>
       recordOf(SHARED, ExecutionRecordStatus.Queued, { tenantId, runId });
 
-    const first = await records.appendIfRunAbsent(queued("tenant-a", "same-run"));
-    const other = await records.appendIfRunAbsent(queued("tenant-b", "same-run"));
+    const first = await records.appendIfRunAbsent(queued("tenant-a", "single-run"));
+    const other = await records.appendIfRunAbsent(queued("tenant-b", "single-run"));
     const none = [
       await records.appendIfRunAbsent(queued("tenant-a", null)),
       await records.appendIfRunAbsent(queued("tenant-a", null)),
