@@ -26,6 +26,13 @@ export const lockedOn = async (database: Queryable, application: string): Promis
   await changesOf(database, APPLICATION_LOCK, [application]);
 };
 
+/**
+ * The same row read shared, for `ensureSnapshot`: calls of it never wait for each other, only for a sweep (or a registration), and
+ * a sweep waits for them. No row yet: no sweep has committed for the application, and one that begins later reads the queues later.
+ */
+const APPLICATION_LOCK_SHARED =
+  "SELECT 1 AS one FROM agboss_build_locks WHERE application_name = ? FOR SHARE";
+
 export const BUILD_OF =
   "SELECT build_id, snapshot_hash, build_sequence FROM agboss_builds WHERE application_name = ? AND build_id = ?";
 
@@ -86,6 +93,46 @@ const BUILD = `INSERT INTO agboss_builds (application_name, build_id, snapshot_h
     snapshot_format_version, registered_at, workflow_configs)
   VALUES (?, ?, ?, ?, ?, ?, ?)`;
 
+/** The snapshot of a build that registered before, as `ensureSnapshot` saves it again. */
+export type SnapshotRegistration = Pick<
+  BuildRegistration,
+  "application" | "snapshotHash" | "snapshotFormatVersion" | "payload"
+>;
+
+/** The part of the build store the core calls once a row it queued is committed (agbossjs/agboss#1628). */
+export interface SnapshotEnsurer {
+  readonly ensureSnapshot: (snapshot: SnapshotRegistration) => Promise<void>;
+}
+
+const savedSnapshot = (
+  database: Queryable,
+  snapshot: SnapshotRegistration,
+  now: Date,
+): Promise<number> =>
+  changesOf(database, SNAPSHOT, [
+    ...[snapshot.application, snapshot.snapshotHash, snapshot.snapshotFormatVersion],
+    ...[snapshot.payload, now.getTime()],
+  ]);
+
+const SNAPSHOT_OF =
+  "SELECT 1 AS one FROM agboss_snapshots WHERE application_name = ? AND snapshot_hash = ?";
+
+/**
+ * Saves a snapshot a queued row names when it is gone (agbossjs/agboss#1628), moving no rank. Called after that row is committed: a sweep
+ * that read the queues before it has ended once the lock is ours, and one that starts later finds the row and keeps the snapshot.
+ * It is looked for first, under the lock: the insert alone would lock the snapshot's row, one enqueue after another.
+ */
+export async function ensureSnapshot(
+  database: Queryable,
+  snapshot: SnapshotRegistration,
+  now: Date,
+): Promise<void> {
+  const { application, snapshotHash } = snapshot;
+  await firstRowOf(database, APPLICATION_LOCK_SHARED, [application]);
+  if ((await firstRowOf(database, SNAPSHOT_OF, [application, snapshotHash])) === undefined)
+    await savedSnapshot(database, snapshot, now);
+}
+
 /** Saves the snapshot once and gives the build its rank; the same build again keeps its rank. */
 export async function registerBuild(
   database: Queryable,
@@ -94,10 +141,7 @@ export async function registerBuild(
 ): Promise<RegisteredBuild> {
   const { application, buildId, snapshotHash } = registration;
   await lockedOn(database, application);
-  await changesOf(database, SNAPSHOT, [
-    ...[application, snapshotHash, registration.snapshotFormatVersion, registration.payload],
-    now.getTime(),
-  ]);
+  await savedSnapshot(database, registration, now);
   const known = await firstRowOf(database, BUILD_OF, [application, buildId]);
   if (known !== undefined)
     return { ...refOfRow(known), isNew: false, drift: await driftOf(database, registration) };
