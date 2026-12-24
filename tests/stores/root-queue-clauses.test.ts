@@ -12,6 +12,7 @@ import { firstRowOf } from "../../src/connection/query.js";
 import { MySqlRootExecutionQueueRepository } from "../../src/stores/mysql-root-execution-queue.repository.js";
 import { savedRoot } from "../../src/stores/root-queue/root-save.js";
 import { onDatabase, testDatabase, truncateAll } from "../support/database.js";
+import { RecordingLogger } from "../support/recording-logger.js";
 import { blockedBy, holding, type Holder } from "./queue-lock-support.js";
 import { impatientConnection } from "./impatient-pool.js";
 
@@ -57,6 +58,7 @@ function queueOf(instanceId = "instance-1", impatient = false): MySqlRootExecuti
     impatient ? impatientConnection(connection) : connection,
     new VirtualClock(),
     new TestContext(instanceId),
+    new RecordingLogger(),
   );
 }
 

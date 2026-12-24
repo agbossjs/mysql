@@ -33,6 +33,7 @@ import {
 } from "../../src/index.js";
 import { mysqlErasureTarget, schemaOf } from "./erasure-world.js";
 import { onDatabase, testDatabase, truncateAll, type TestDatabase } from "../support/database.js";
+import { RecordingLogger } from "../support/recording-logger.js";
 import { mysqlStore } from "../contracts/mysql-store.js";
 
 /** The fenced-effect set: the effect and lease stores, and the work's business rows (#500). */
@@ -161,7 +162,8 @@ export function mysqlStoreConformance(prefix: string): void {
       ),
       executionStream: mysqlStore(
         database,
-        (connection) => new MySqlExecutionStreamRepository(connection),
+        (connection, seam) =>
+          new MySqlExecutionStreamRepository(connection, seam.clock, new RecordingLogger()),
       ),
       executionTree: mysqlStore(
         database,
@@ -170,7 +172,12 @@ export function mysqlStoreConformance(prefix: string): void {
       rootExecutionQueue: mysqlStore(
         database,
         (connection, seam) =>
-          new MySqlRootExecutionQueueRepository(connection, seam.clock, seam.application),
+          new MySqlRootExecutionQueueRepository(
+            connection,
+            seam.clock,
+            seam.application,
+            new RecordingLogger(),
+          ),
       ),
       fencedEffect: fencedEffectsOn(database),
       meshRequest: mysqlStore(database, (connection) => new MySqlMeshRequestRepository(connection)),

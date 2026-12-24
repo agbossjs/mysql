@@ -3,11 +3,13 @@ import {
   type ExecutionStreamTreeKey,
   type SequencedExecutionEvent,
 } from "@agboss/core";
+import { VirtualClock } from "@agboss/core/testing";
 import mysql from "mysql2/promise";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MySqlConnection } from "../../src/connection/mysql-connection.js";
 import { MySqlExecutionStreamRepository } from "../../src/stores/mysql-execution-stream.repository.js";
 import { onDatabase, testDatabase, truncateAll } from "../support/database.js";
+import { RecordingLogger } from "../support/recording-logger.js";
 import { blockedBy, type Holder } from "./queue-lock-support.js";
 
 /**
@@ -31,7 +33,7 @@ afterEach(async () => {
 function streamOf(): MySqlExecutionStreamRepository {
   const connection = new MySqlConnection({ url: database.url(), tablePrefix: "", poolSize: 4 });
   open.connections.push(connection);
-  return new MySqlExecutionStreamRepository(connection);
+  return new MySqlExecutionStreamRepository(connection, new VirtualClock(), new RecordingLogger());
 }
 
 const TREE: ExecutionStreamTreeKey = {

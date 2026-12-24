@@ -23,6 +23,7 @@ import {
   MySqlPausedExecutionRepository,
   MySqlRootExecutionQueueRepository,
 } from "../../src/index.js";
+import { RecordingLogger } from "../support/recording-logger.js";
 import { truncateAll, type TestDatabase } from "../support/database.js";
 
 /**
@@ -124,11 +125,16 @@ export function mysqlErasureTarget(database: TestDatabase): ErasureContractTarge
             seam.clock,
             seam.application,
           ),
-          executionStreams: new MySqlExecutionStreamRepository(connection),
+          executionStreams: new MySqlExecutionStreamRepository(
+            connection,
+            seam.clock,
+            new RecordingLogger(),
+          ),
           rootQueue: new MySqlRootExecutionQueueRepository(
             connection,
             seam.clock,
             seam.application,
+            new RecordingLogger(),
           ),
           fencedEffects: new MySqlFencedEffectRepository(connection, seam.storeClock),
           outboundCalls: new MySqlOutboundCallRepository(connection, seam.storeClock),

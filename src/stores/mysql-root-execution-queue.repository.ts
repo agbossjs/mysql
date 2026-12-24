@@ -3,6 +3,7 @@ import {
   Clock,
   ExecutionRecordStatus,
   Injectable,
+  Logger,
   RootExecutionQueueRepository,
   type DataMap,
   type EnqueueRootOutcome,
@@ -15,6 +16,7 @@ import { MySqlConnection } from "../connection/mysql-connection.js";
 import { changesOf, firstRowOf, type Queryable } from "../connection/query.js";
 import { ROOT_EXECUTION_QUEUE_DATA_MAP } from "./data-maps/root-queue-map.js";
 import { erasingOn } from "./erasure/erase-by-map.js";
+import { finishedRootQueue } from "./erasure/erase-late.js";
 import { holdingOn } from "./erasure/holds-data.js";
 import {
   eligibleClause,
@@ -59,7 +61,7 @@ const END_OWN = `UPDATE agboss_root_execution_queue SET status = ?, ended_at = ?
  * transaction that saves the row. MySQL has no `LISTEN`: there is no `watchQueued`, the roots are claimed at the sweep (a
  * polling floor). Times are the framework clock's. Listed in `@Application({ providers })` with the `MySqlDriver`.
  */
-@Injectable({ deps: [MySqlConnection, Clock, ApplicationContext], effect: "writes-db" })
+@Injectable({ deps: [MySqlConnection, Clock, ApplicationContext, Logger], effect: "writes-db" })
 export class MySqlRootExecutionQueueRepository extends RootExecutionQueueRepository {
   /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
   static readonly dataMap: DataMap = ROOT_EXECUTION_QUEUE_DATA_MAP;
@@ -74,6 +76,7 @@ export class MySqlRootExecutionQueueRepository extends RootExecutionQueueReposit
     private readonly connection: MySqlConnection,
     private readonly clock: Clock,
     private readonly applicationContext: ApplicationContext,
+    private readonly logger: Logger,
   ) {
     super();
   }
@@ -183,8 +186,10 @@ export class MySqlRootExecutionQueueRepository extends RootExecutionQueueReposit
     return runningPageOf(this.connection.pool, limit, after);
   }
 
-  deleteExpiredBefore(cutoff: Date): Promise<number> {
-    return deletedExpiredBefore(this.connection.pool, cutoff);
+  /** The sweep: first what an older version's erasure left here (`erase-late.ts`), whatever the cutoff; then the expired rows. */
+  async deleteExpiredBefore(cutoff: Date): Promise<number> {
+    const late = await finishedRootQueue(this.connection.pool, this.logger, this.clock);
+    return late + (await deletedExpiredBefore(this.connection.pool, cutoff));
   }
 
   async countByStatus(): Promise<RootExecutionQueueCounts> {

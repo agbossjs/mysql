@@ -127,6 +127,7 @@ export const SHARDS = {
     timeoutMS: 120_000,
     mutate: [
       "src/stores/erasure/erase-by-map.ts",
+      "src/stores/erasure/erase-late.ts",
       "src/stores/erasure/erase-select.ts",
       "src/stores/data-maps/*.ts",
     ],

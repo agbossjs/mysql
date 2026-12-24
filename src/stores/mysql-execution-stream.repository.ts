@@ -1,6 +1,8 @@
 import {
+  Clock,
   ExecutionStreamRepository,
   Injectable,
+  Logger,
   type DataMap,
   type EndedTree,
   type ExecutionStreamAppendOptions,
@@ -12,6 +14,7 @@ import {
 import { MySqlConnection } from "../connection/mysql-connection.js";
 import { EXECUTION_STREAM_DATA_MAP } from "./data-maps/stream-map.js";
 import { erasingOn } from "./erasure/erase-by-map.js";
+import { finishedStreams } from "./erasure/erase-late.js";
 import { holdingOn } from "./erasure/holds-data.js";
 import { appendedBatch } from "./stream/stream-append.js";
 import { sliceAfter } from "./stream/stream-read.js";
@@ -32,7 +35,7 @@ function checkedCount(name: string, value: number, least: number): number {
  * MySQL has no `LISTEN`: there is no `watchTree`, a reader polls on its `Clock`. Listed in `@Application({ providers })`
  * with the `MySqlDriver`.
  */
-@Injectable({ deps: [MySqlConnection], effect: "writes-db" })
+@Injectable({ deps: [MySqlConnection, Clock, Logger], effect: "writes-db" })
 export class MySqlExecutionStreamRepository extends ExecutionStreamRepository {
   /** What the store keeps of a person (agbossjs/agboss#1470, ADR-0037). */
   static readonly dataMap: DataMap = EXECUTION_STREAM_DATA_MAP;
@@ -43,7 +46,11 @@ export class MySqlExecutionStreamRepository extends ExecutionStreamRepository {
   /** Whether the tables still hold data of an ended tree (agbossjs/agboss#1689): the data map's keys, one read each. */
   readonly holdsDataOf = holdingOn(() => this.connection.pool, EXECUTION_STREAM_DATA_MAP);
 
-  constructor(private readonly connection: MySqlConnection) {
+  constructor(
+    private readonly connection: MySqlConnection,
+    private readonly clock: Clock,
+    private readonly logger: Logger,
+  ) {
     super();
   }
 
@@ -72,7 +79,9 @@ export class MySqlExecutionStreamRepository extends ExecutionStreamRepository {
     return sliceAfter(this.connection.pool, tree, afterSequence, limit);
   }
 
-  deleteExpired(cutoff: Date, isEnded: EndedTree): Promise<number> {
-    return deletedExpired(this.connection.pool, cutoff, isEnded);
+  /** The sweep: first what an older version's erasure left here (`erase-late.ts`), whatever the cutoff; then the expired streams. */
+  async deleteExpired(cutoff: Date, isEnded: EndedTree): Promise<number> {
+    const late = await finishedStreams(this.connection.pool, this.logger, this.clock);
+    return late + (await deletedExpired(this.connection.pool, cutoff, isEnded));
   }
 }
