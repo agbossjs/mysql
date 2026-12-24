@@ -114,7 +114,7 @@ const COUNTS = `SELECT b.latest_snapshot_hash AS snapshot_hash, r.status AS stat
 
 /**
  * The snapshots nothing names: no instance alive since the instant, no resting (`paused`, `running`) execution's latest
- * build, no queued or running child. The application's lock keeps a registration out. Every removal names one snapshot by
+ * build, no queued or running child or root (a build proves itself fit for a waiting root by that snapshot). The application's lock keeps a registration out. Every removal names one snapshot by
  * its whole primary key (agbossjs/mysql#4): the subqueries of a `DELETE` read every row they reach under a shared lock —
  * a child another instance was claiming, an instance's heartbeat, a run's record or stamp, of any application, was
  * waited for. Which snapshots go is read without a lock; each is locked by its key and read again (the subqueries of a
@@ -126,7 +126,9 @@ const UNNAMED = `application_name = ?
     ON r.tenant_id = b.tenant_id AND r.run_id = b.root_execution_id
     WHERE b.application_name = ? AND r.status IN ('paused', 'running'))
   AND snapshot_hash NOT IN (SELECT q.snapshot_hash FROM agboss_child_execution_queue q
-    WHERE q.snapshot_hash IS NOT NULL AND q.status IN ('queued', 'running'))`;
+    WHERE q.snapshot_hash IS NOT NULL AND q.status IN ('queued', 'running'))
+  AND snapshot_hash NOT IN (SELECT w.snapshot_hash FROM agboss_root_execution_queue w
+    WHERE w.snapshot_hash IS NOT NULL AND w.status IN ('queued', 'running'))`;
 
 const UNNAMED_KEYS = `SELECT snapshot_hash FROM agboss_snapshots WHERE ${UNNAMED} ORDER BY snapshot_hash`;
 
