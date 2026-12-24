@@ -42,5 +42,6 @@ CREATE TABLE IF NOT EXISTS agboss_root_execution_queue (
     UNIQUE KEY agboss_root_execution_queue_key (tenant_id, idempotency_key_digest),
     KEY agboss_root_execution_queue_claims (status, queued_at, execution_id),
     KEY agboss_root_execution_queue_thread (tenant_id, thread_id, status),
-    KEY agboss_root_execution_queue_experiment (experiment_id, status)
+    KEY agboss_root_execution_queue_experiment (experiment_id, status),
+    KEY agboss_root_execution_queue_ended (ended_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;

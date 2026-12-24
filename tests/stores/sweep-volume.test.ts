@@ -4,7 +4,6 @@
  */
 import { VirtualClock } from "@agboss/core/testing";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_COMMAND_TIMEOUT } from "../../src/connection/settings.js";
 import { MySqlConnection } from "../../src/connection/mysql-connection.js";
 import { MySqlRootExecutionQueueRepository } from "../../src/stores/mysql-root-execution-queue.repository.js";
 import { TestApplicationContext } from "../support/application-context.js";
@@ -25,6 +24,8 @@ const rowsOf = async (sql: string): Promise<Record<string, unknown>[]> =>
 const LONG_AGO = new Date(0);
 /** What the sweep's cost is measured on (agbossjs/agboss#1628): it has no index of erased trees, it looks at the kept rows. */
 const KEPT = 100_000;
+/** Far below the bound of one command (10 s): a bad plan shows here, long before it costs a sweep its time. */
+const SWEEP_LIMIT = 2_000;
 /** The root queue of an instance, and what it logs. */
 function rootQueue() {
   const connection = new MySqlConnection({ url: database.url(), tablePrefix: "", poolSize: 4 });
@@ -43,7 +44,7 @@ function rootQueue() {
 }
 
 describe("the cost of the sweep", () => {
-  it("a sweep over 100,000 kept roots, none of an erased tree, ends within one command's timeout", async () => {
+  it("a sweep over 100,000 kept roots, none of an erased tree, ends within two seconds", async () => {
     const { queue, logger } = rootQueue();
     const digits =
       "(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)";
@@ -68,6 +69,6 @@ describe("the cost of the sweep", () => {
     );
     expect(swept).toBe(0);
     expect(logger.entries).toEqual([]);
-    expect(elapsed).toBeLessThan(DEFAULT_COMMAND_TIMEOUT);
+    expect(elapsed).toBeLessThan(SWEEP_LIMIT);
   });
 });

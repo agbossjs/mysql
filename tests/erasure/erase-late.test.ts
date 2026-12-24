@@ -7,6 +7,7 @@ import {
   ExecutionRecordStatus,
   LogLevel,
   type QueuedRootExecution,
+  type RootExecutionQueueRepository,
   type SequencedExecutionEvent,
 } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
@@ -119,6 +120,19 @@ const streamRoots = async () => ({
   ).map((row) => row.root),
 });
 
+/** A root that a worker answered. */
+async function endedRoot(queue: RootExecutionQueueRepository): Promise<void> {
+  await queue.enqueue(rootOf("ended"));
+  const claimed = await queue.claimNextQueued();
+  expect(claimed?.executionId).toBe("ended");
+  await queue.completeIfClaimed(
+    "default",
+    "ended",
+    claimed?.claimedAt ?? LONG_AGO,
+    ExecutionRecordStatus.Answered,
+  );
+}
+
 describe("the sweep finishes an erasure an older version ran", () => {
   it("of the root queue: a keyed root is tombstoned, any other deleted; another tree and another tenant keep theirs", async () => {
     const { queue, logger } = stores();
@@ -182,18 +196,75 @@ describe("the sweep finishes an erasure an older version ran", () => {
   it("more than one batch is finished in one sweep, and the expired rows of the same sweep are counted with it", async () => {
     const { queue, logger } = stores();
     await plantedErased(MORE_THAN_A_BATCH);
-    await queue.enqueue(rootOf("ended"));
-    const claimed = await queue.claimNextQueued();
-    expect(claimed?.executionId).toBe("ended");
-    await queue.completeIfClaimed(
-      "default",
-      "ended",
-      claimed?.claimedAt ?? LONG_AGO,
-      ExecutionRecordStatus.Answered,
-    );
+    await endedRoot(queue);
 
     expect(await queue.deleteExpiredBefore(FAR_AHEAD)).toBe(MORE_THAN_A_BATCH + 1);
 
     expect(logger.entries).toMatchObject([{ attributes: { rows: MORE_THAN_A_BATCH } }]);
+  });
+
+  it("a clean-up that fails is logged and stops nothing: the expired rows and streams of the same sweep still go", async () => {
+    const { queue, streams, logger } = stores();
+    await endedRoot(queue);
+    await streams.appendBatch(treeOf("old"), [eventOf("old")], {
+      maxEventsPerTree: 10,
+      expiresAt: new Date("2026-01-06T00:00:00.000Z"),
+    });
+    await onDatabase(database.url(), ["RENAME TABLE agboss_tree_fences TO hidden_fences"]);
+    try {
+      expect(await queue.deleteExpiredBefore(FAR_AHEAD)).toBe(1);
+      expect(await streams.deleteExpired(FAR_AHEAD, () => Promise.resolve(true))).toBe(1);
+    } finally {
+      await onDatabase(database.url(), ["RENAME TABLE hidden_fences TO agboss_tree_fences"]);
+    }
+
+    expect(await streamRoots()).toEqual({ heads: [], events: [] });
+    expect(logger.entries).toMatchObject([
+      { code: "root-queue.erasure-unfinished", attributes: { rows: 0 } },
+      { code: "execution-stream.erasure-unfinished", attributes: { rows: 0 } },
+    ]);
+    expect(await queue.deleteExpiredBefore(LONG_AGO)).toBe(0);
+    expect(logger.entries).toHaveLength(2);
+  });
+
+  it("what went before a failure is counted: a later tree that fails does not hide the first ones", async () => {
+    const { queue, logger } = stores();
+    await plantedErased(3);
+    await onDatabase(database.url(), [
+      `CREATE TRIGGER refuse_planted BEFORE DELETE ON agboss_root_execution_queue FOR EACH ROW
+         BEGIN IF OLD.execution_id = 'planted-2' THEN
+           SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused planted-2'; END IF; END`,
+    ]);
+    try {
+      expect(await queue.deleteExpiredBefore(LONG_AGO)).toBe(2);
+    } finally {
+      await onDatabase(database.url(), ["DROP TRIGGER refuse_planted"]);
+    }
+
+    expect(logger.entries).toMatchObject([
+      { code: "root-queue.erasure-unfinished", attributes: { rows: 2 } },
+      { code: "root-queue.erasure-finished", attributes: { rows: 2 } },
+    ]);
+    expect(JSON.stringify(logger.entries)).not.toContain("refused planted");
+    expect(await queue.deleteExpiredBefore(LONG_AGO)).toBe(1);
+  });
+
+  it("more expired streams than a page: every ended tree's goes, one that has not ended in front of them stays", async () => {
+    const { streams } = stores();
+    const ids = Array.from({ length: MORE_THAN_A_BATCH }, (_, at) => `old-${String(at)}`);
+    await onDatabase(database.url(), [
+      `INSERT INTO agboss_execution_stream_heads
+         (tenant_id, root_execution_id, thread_id, first_seq, last_seq, is_terminal, updated_at, expires_at)
+       VALUES ('default', 'live', 't', 1, 1, 0, 1, 1), ${ids
+         .map((id, at) => `('default', '${id}', 't', 1, 1, 1, 1, ${String(1 + (at % 2))})`)
+         .join(", ")}`,
+    ]);
+
+    const swept = await streams.deleteExpired(FAR_AHEAD, (tree) =>
+      Promise.resolve(tree.rootExecutionId !== "live"),
+    );
+
+    expect(swept).toBe(MORE_THAN_A_BATCH);
+    expect((await streamRoots()).heads).toEqual(["live"]);
   });
 });

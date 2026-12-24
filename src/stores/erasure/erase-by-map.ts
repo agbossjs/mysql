@@ -12,6 +12,7 @@ import type { MySqlPool } from "../../connection/pool.js";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
 import { CHILDREN, reachOf, wheresOf, type Reach, type Where } from "./erase-select.js";
+import { lockedInOrder } from "./lock-in-order.js";
 
 /**
  * A store's erasure on MySQL (agbossjs/agboss#1471, ADR-0037; agbossjs/mysql#3), driven by its own data map: each
@@ -247,6 +248,7 @@ export async function erasedByMap(
       notSelected.push(name);
       continue;
     }
+    for (const where of wheres) await lockedInOrder(database, name, where);
     // first, as they are erased, not tombstoned: a tombstone written on them before would count them twice
     const gone = await deletedAnyway(database, { name, collection }, wheres);
     if (gone > 0) report.erased[name] = gone;

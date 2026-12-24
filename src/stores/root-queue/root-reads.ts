@@ -103,10 +103,12 @@ export async function releasedForExperiment(
 /** How many ended rows one transaction of the retention sweep removes. */
 const SWEEP_BATCH = 500;
 
-const EXPIRED = `SELECT tenant_id, execution_id FROM agboss_root_execution_queue
-  WHERE ended_at IS NOT NULL AND ended_at < ?
-    AND (idempotency_key_digest IS NULL OR (idempotency_expires_at IS NOT NULL AND idempotency_expires_at <= ?))
-  ORDER BY tenant_id, execution_id LIMIT ?`;
+const EXPIRED = `SELECT tenant_id, execution_id FROM (
+    SELECT tenant_id, execution_id FROM agboss_root_execution_queue
+    WHERE ended_at IS NOT NULL AND ended_at < ?
+      AND (idempotency_key_digest IS NULL OR (idempotency_expires_at IS NOT NULL AND idempotency_expires_at <= ?))
+    ORDER BY ended_at LIMIT ?) oldest
+  ORDER BY tenant_id, execution_id`;
 
 /** The row's own condition again, on the row's key: one that moved since it was read stays. */
 const DELETE_EXPIRED = `DELETE FROM agboss_root_execution_queue WHERE tenant_id = ? AND execution_id = ?
