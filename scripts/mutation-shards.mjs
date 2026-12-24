@@ -74,6 +74,7 @@ export const SHARDS = {
       CONFORMANCE,
       "tests/conformance/mysql-collation-and-race.test.ts",
       "tests/stores/outbound-call*.test.ts",
+      "tests/stores/fenced-effect-rotation.test.ts",
       "tests/stores/effects-guards.test.ts",
       "tests/stores/ambient-transaction.test.ts",
       // the retention's locks: each row by its key, a business key's lock row unless a writer holds it
@@ -134,6 +135,14 @@ export const SHARDS = {
       "src/stores/data-maps/*.ts",
     ],
     tests: [CONFORMANCE, "tests/erasure/*.test.ts"],
+  },
+  // the durable root queue (agbossjs/agboss#1614): a root claimed once, its business key decided in the transaction that
+  // saves the row, both digests of it locked while a secret is replaced (agbossjs/agboss#1628), the withdrawal that never
+  // races a claim, the reads the retention and the watch rest on
+  "root-queue": {
+    timeoutMS: 120_000,
+    mutate: ["src/stores/mysql-root-execution-queue.repository.ts", "src/stores/root-queue/*.ts"],
+    tests: [CONFORMANCE, "tests/stores/root-queue*.test.ts"],
   },
   // the operators' directives in the history (agbossjs/agboss#1529): merged by id under the row's lock, kept by
   // a save and a compaction with their actors' ids

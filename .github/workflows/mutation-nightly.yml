@@ -19,7 +19,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [fencing, effects-and-calls, money, pauses, store-bound, migrations, erasure, actors]
+        shard:
+          - fencing
+          - effects-and-calls
+          - money
+          - pauses
+          - store-bound
+          - migrations
+          - erasure
+          - actors
+          - execution-history
+          - root-queue
     services:
       mysql:
         image: mysql:8.4
