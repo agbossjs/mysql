@@ -7,6 +7,7 @@ import {
   freshDatabase,
   historyRowsOf,
   migrationsFolder,
+  PACKAGE_APPLIED,
   PACKAGE_HISTORY,
 } from "../support/migrations.js";
 
@@ -22,7 +23,12 @@ const [, STEER] = migrationsIn();
 /** A database migrated by the baseline alone (the package without 0002), under `prefix`. */
 async function atBaseline(prefix = ""): Promise<string> {
   const url = await freshDatabase();
-  const baselineOnly = migrationsFolder({ "0002_0_1_3_steer_fence.sql": null });
+  const baselineOnly = migrationsFolder({
+    "0002_0_1_3_steer_fence.sql": null,
+    "0003_0_1_4_build_is_worker.sql": null,
+    "0004_0_1_4_root_execution_queue.sql": null,
+    "0005_0_1_4_execution_stream.sql": null,
+  });
   await migrateWith({ url, tablePrefix: prefix }, migrationsIn(baselineOnly));
   return url;
 }
@@ -57,7 +63,7 @@ describe("migration 0002_0_1_3_steer_fence", () => {
 
     const report = await migrateMySql({ url, tablePrefix: "p_" });
 
-    expect(report.applied).toEqual([{ version: 2, name: "0_1_3_steer_fence" }]);
+    expect(report.applied).toEqual(PACKAGE_APPLIED.slice(1));
     expect(await steerSchemaOf(url, "p_")).toEqual(MIGRATED);
     expect(await historyRowsOf(url, "p_")).toEqual(PACKAGE_HISTORY);
     const [rows] = (await onDatabase(url, [
@@ -77,7 +83,7 @@ describe("migration 0002_0_1_3_steer_fence", () => {
 
     const report = await migrateMySql({ url });
 
-    expect(report.applied).toEqual([{ version: 2, name: "0_1_3_steer_fence" }]);
+    expect(report.applied).toEqual(PACKAGE_APPLIED.slice(1));
     expect(await historyRowsOf(url)).toEqual(PACKAGE_HISTORY);
     expect(await steerSchemaOf(url)).toEqual(MIGRATED);
   });

@@ -14,8 +14,10 @@ import { insertedUnlessDuplicate } from "./duplicate.js";
  * shared locks would deadlock.
  *
  * The global lock order of a transaction that takes more than one (agbossjs/postgres#92,
- * agbossjs/mysql#2 spec 2): the child's lease row, `agboss_fenced_effect_marks`, this row, the
- * thread's lock; the root lease's token is read by a plain unlocked `SELECT`, never locked from here.
+ * agbossjs/mysql#2 spec 2): the child's lease row, `agboss_fenced_effect_marks`, an effect's business
+ * key (each digest of it, `business-key-digests.ts`), this row, the thread's lock, a call's business
+ * key (the same, under lock rows of its own); the root lease's token is read by a plain unlocked
+ * `SELECT`, never locked from here. A queued root's business key is the first lock of its transaction.
  */
 
 export type Tree = Pick<ExecutionTree, "tenantId" | "rootExecutionId">;
@@ -58,6 +60,22 @@ export async function lockedFence(
   if (lock === WRITE_LOCK) await changesOf(client, SEED_LOCKED, keyOf(tree));
   else await insertedUnlessDuplicate(client, SEED_SHARED, keyOf(tree));
   return firstRowOf(client, read, keyOf(tree));
+}
+
+/**
+ * The tree's row read with `columns` under the share lock, or `undefined` when it has none — and then none is left: the
+ * key is locked by a row seeded and deleted in the caller's transaction (its exclusive lock lasts to the commit), so a
+ * writer of a mark waits for the commit all the same. For a write that is no claim (a queued root, agbossjs/agboss#1614):
+ * a fence row left behind would name a tree that never ran.
+ */
+export async function heldFence(client: Queryable, tree: Tree, columns: string): Promise<unknown> {
+  const read = `SELECT ${columns} FROM agboss_tree_fences ${TREE_WHERE} ${SHARE_LOCK}`;
+  const found = await firstRowOf(client, read, keyOf(tree));
+  if (found !== undefined) return found;
+  if (!(await insertedUnlessDuplicate(client, SEED_SHARED, keyOf(tree))))
+    return firstRowOf(client, read, keyOf(tree));
+  await changesOf(client, `DELETE FROM agboss_tree_fences ${TREE_WHERE}`, keyOf(tree));
+  return undefined;
 }
 
 /** Seeds the tree's fence row when there is none, and locks it for writing. */

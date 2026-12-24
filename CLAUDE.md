@@ -41,7 +41,7 @@ money-path shards.
   A command timeout is `StoreError.CallTimeout`; a COMMIT or an autocommit write is a known failure
   only for a server refusal of the statement (a whitelist of SQLSTATE classes, `outcome.ts`), any
   other error `StoreError.OutcomeUnknown`, and its connection is destroyed.
-- `migrations/0001_baseline_0_1_3.sql` and `0002_0_1_3_steer_fence.sql` (rerunnable: a change asked of
+- `migrations/0001_baseline_0_1_3.sql`, `0002_0_1_3_steer_fence.sql` and `0003_0_1_4_build_is_worker.sql` (rerunnable: a change asked of
   `information_schema` first, MySQL has no `ADD COLUMN IF NOT EXISTS`) — the schema (conventions in the baseline's header): keys `VARCHAR`
   `utf8mb4_0900_bin` (code-point order, no padding), unbounded keys found by a STORED `<col>_hash`
   (`WHERE x_hash = UNHEX(SHA2(?, 256)) AND x = ?`), times `BIGINT` epoch ms, flags `TINYINT(1)`,

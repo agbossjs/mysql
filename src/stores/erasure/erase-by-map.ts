@@ -12,6 +12,7 @@ import type { MySqlPool } from "../../connection/pool.js";
 import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
 import { CHILDREN, reachOf, wheresOf, type Reach, type Where } from "./erase-select.js";
+import { lockedInOrder } from "./lock-in-order.js";
 
 /**
  * A store's erasure on MySQL (agbossjs/agboss#1471, ADR-0037; agbossjs/mysql#3), driven by its own data map: each
@@ -34,6 +35,20 @@ const TOMBSTONES: Readonly<Record<string, string>> = {
     "result = NULL, origin = NULL, fingerprint = NULL, erased = 1",
   agboss_outbound_calls:
     "erased = 1, record = JSON_SET(JSON_REMOVE(record, '$.result'), '$.request', '', '$.failure.message', '')",
+  // a root still queued or running when its scope is erased ends here (no claim takes it, no worker's end reaches it) so it
+  // never counts as waiting or running, and its ended row is cleaned up with its key's time. MySQL assigns left to right:
+  // `ended_at` reads the status before the next assignment changes it
+  agboss_root_execution_queue: `payload = NULL, erased = 1,
+    ended_at = CASE WHEN status IN ('queued', 'running') THEN COALESCE(ended_at, queued_at) ELSE ended_at END,
+    status = CASE WHEN status IN ('queued', 'running') THEN 'cancelled' ELSE status END`,
+};
+
+/**
+ * The rows of a tombstoned collection that are deleted all the same (agbossjs/agboss#1614): a queued root with no business
+ * key has nothing a replay would be refused by, so it goes outright; one with a key is tombstoned.
+ */
+const DELETED_ANYWAY: Readonly<Record<string, string>> = {
+  agboss_root_execution_queue: "idempotency_key_digest IS NULL",
 };
 
 /** Collections of a tenant that an owner's or a thread's erasure leaves alone without saying it cannot select them. */
@@ -162,6 +177,38 @@ async function applied(
   return count;
 }
 
+/** The rows `wheres` select that the collection deletes though it tombstones the rest, deleted first; how many. */
+async function deletedAnyway(
+  database: Queryable,
+  action: { readonly name: string; readonly collection: DataMapCollection },
+  wheres: readonly Where[],
+): Promise<number> {
+  const condition = DELETED_ANYWAY[action.name];
+  if (condition === undefined) return 0;
+  const collection = { ...action.collection, erasure: ErasureAction.Delete };
+  let count = 0;
+  for (const where of wheres)
+    count += await applied(
+      database,
+      { name: action.name, collection },
+      { sql: `(${where.sql}) AND ${condition}`, values: where.values },
+    );
+  return count;
+}
+
+/** One collection's action on the rows `where` selects, whatever the scope they were left by (`erase-late.ts`): how many went or changed. */
+export async function erasedRows(
+  database: Queryable,
+  map: DataMap,
+  name: string,
+  where: Where,
+): Promise<number> {
+  const collection = map.collections[name];
+  if (collection === undefined) return 0;
+  const gone = await deletedAnyway(database, { name, collection }, [where]);
+  return gone + (await applied(database, { name, collection }, where));
+}
+
 /** The rank a collection is erased in: the rows that hang on others first, the thread last. */
 const rankOf = (name: string): number => (name in CHILDREN ? 0 : name === "agboss_threads" ? 2 : 1);
 
@@ -184,7 +231,11 @@ export async function erasedByMap(
   map: DataMap,
   scope: ErasureScope,
 ): Promise<StoreErasure> {
-  const report = { erased: {}, tombstoned: {}, cleared: {} };
+  const report = {
+    erased: {} as Record<string, number>,
+    tombstoned: {} as Record<string, number>,
+    cleared: {} as Record<string, number>,
+  };
   const notSelected: string[] = [];
   const reach: Reach | undefined =
     scope.kind === ErasureKind.Tenant ? undefined : await reachOf(database, scope);
@@ -197,6 +248,10 @@ export async function erasedByMap(
       notSelected.push(name);
       continue;
     }
+    for (const where of wheres) await lockedInOrder(database, name, where);
+    // first, as they are erased, not tombstoned: a tombstone written on them before would count them twice
+    const gone = await deletedAnyway(database, { name, collection }, wheres);
+    if (gone > 0) report.erased[name] = gone;
     let count = 0;
     for (const where of wheres) count += await applied(database, { name, collection }, where);
     reportOf(report, collection.erasure)[name] = count;

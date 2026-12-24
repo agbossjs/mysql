@@ -32,15 +32,18 @@ export async function finish(holder: Holder, how: "COMMIT" | "ROLLBACK"): Promis
 /**
  * Whether a statement waits for a lock the session `holder` holds — no other test's wait counts. The lock is the
  * holder's by its thread or by its transaction: a row the holder changed is locked implicitly, and the waiter that
- * turns that lock into an explicit one may be reported under another thread than the holder's.
+ * turns that lock into an explicit one may be reported under another thread than the holder's. The transaction is known by
+ * the table lock its own thread took, never by the cached `information_schema.innodb_trx` (`queue-lock-support.ts`).
  */
 export async function isWaitingOnLock(url: string, holder: number): Promise<boolean> {
   const rows = await rowsOn(
     url,
     `SELECT COUNT(*) AS waiting FROM performance_schema.data_lock_waits w
      LEFT JOIN performance_schema.threads t ON t.THREAD_ID = w.BLOCKING_THREAD_ID
-     LEFT JOIN information_schema.innodb_trx x ON x.trx_id = w.BLOCKING_ENGINE_TRANSACTION_ID
-     WHERE t.PROCESSLIST_ID = ? OR x.trx_mysql_thread_id = ?`,
+     WHERE t.PROCESSLIST_ID = ? OR EXISTS (SELECT 1 FROM performance_schema.data_locks held
+       JOIN performance_schema.threads holder ON holder.THREAD_ID = held.THREAD_ID
+       WHERE held.ENGINE_TRANSACTION_ID = w.BLOCKING_ENGINE_TRANSACTION_ID
+         AND held.LOCK_TYPE = 'TABLE' AND holder.PROCESSLIST_ID = ?)`,
     [holder, holder],
   );
   return Number(rows[0]?.waiting) > 0;

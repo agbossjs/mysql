@@ -14,13 +14,16 @@ import { onDatabase, serverUrl, urlOnDatabase } from "./database.js";
  */
 
 /**
- * The package's migrations, in order (0.1.3: the baseline and 0002), and the newest one's version — written out, not
+ * The package's migrations, in order (the baseline and 0002 to 0005), and the newest one's version — written out, not
  * read by `migrationsIn` (the code under test): a broken reader then fails inside a test (files.test.ts holds
  * `migrationsIn()` to the same list), never while a migration test file loads.
  */
 const PACKAGE_FILES: readonly { readonly version: number; readonly name: string }[] = [
   { version: 1, name: "baseline_0_1_3" },
   { version: 2, name: "0_1_3_steer_fence" },
+  { version: 3, name: "0_1_4_build_is_worker" },
+  { version: 4, name: "0_1_4_root_execution_queue" },
+  { version: 5, name: "0_1_4_execution_stream" },
 ];
 export const NEWEST = PACKAGE_FILES.length;
 

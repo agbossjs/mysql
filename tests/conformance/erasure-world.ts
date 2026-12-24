@@ -15,13 +15,17 @@ import {
   MySqlExecutionHistoryRepository,
   MySqlExecutionLeaseRepository,
   MySqlExecutionRecordRepository,
+  MySqlExecutionStreamRepository,
   MySqlExecutionTreeRepository,
   MySqlFencedEffectRepository,
   MySqlMeshRequestRepository,
   MySqlOutboundCallRepository,
   MySqlPausedExecutionRepository,
+  MySqlRootExecutionQueueRepository,
 } from "../../src/index.js";
+import { RecordingLogger } from "../support/recording-logger.js";
 import { truncateAll, type TestDatabase } from "../support/database.js";
+import { holdSnapshotSweep } from "../support/held-snapshot-sweep.js";
 
 /**
  * The erasure contract's world on MySQL (agbossjs/agboss#1472, agbossjs/mysql#3): the stores of the package over one
@@ -122,8 +126,26 @@ export function mysqlErasureTarget(database: TestDatabase): ErasureContractTarge
             seam.clock,
             seam.application,
           ),
+          executionStreams: new MySqlExecutionStreamRepository(
+            connection,
+            seam.clock,
+            new RecordingLogger(),
+          ),
+          rootQueue: new MySqlRootExecutionQueueRepository(
+            connection,
+            seam.clock,
+            seam.application,
+            new RecordingLogger(),
+          ),
           fencedEffects: new MySqlFencedEffectRepository(connection, seam.storeClock),
           outboundCalls: new MySqlOutboundCallRepository(connection, seam.storeClock),
+        },
+        // a sweep held open for the core's case of a root queued beside it (agbossjs/agboss#1628); a pin before that case ignores it
+        ...{
+          snapshotSweep: {
+            hold: (application: string, since: number) =>
+              holdSnapshotSweep(connection, database.url(), application, since),
+          },
         },
         rawRows: () => rawRowsOf(database),
         close: () => connection.onDestroy(),

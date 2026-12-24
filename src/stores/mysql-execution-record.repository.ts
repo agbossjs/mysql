@@ -15,10 +15,8 @@ import {
   type ThreadStatusTransition,
   type Turn,
   type TurnOutcome,
-  ExecutionError,
 } from "@agboss/core";
 import {
-  idGeneratorNameOf,
   type EndedTree,
   type ExecutionRecordStatusQuery,
   type Page,
@@ -26,13 +24,14 @@ import {
 } from "@agboss/core/stores";
 import { MySqlConnection } from "../connection/mysql-connection.js";
 import { mysqlBuildStore } from "./builds/mysql-build-store.js";
-import { pauseAnswerOfJson } from "./framework-json.js";
 import { completeRecord } from "./records/record-complete.js";
 import { completeUnlessInterrupted } from "./records/record-interrupt.js";
 import * as memories from "./records/record-memory.js";
 import * as reads from "./records/record-reads.js";
 import * as answers from "./records/pause-answers.js";
 import { appendRecord } from "./records/record-writes.js";
+import { appendRecordOnce } from "./records/record-append-once.js";
+import { pruneThreadRecords } from "./records/record-prune.js";
 import * as threads from "./records/record-threads.js";
 import { reachedRuns } from "./records/record-reach.js";
 import { deleteIdleThreads, newIdleCursors } from "./records/record-idle.js";
@@ -42,9 +41,6 @@ import { EXECUTION_RECORD_DATA_MAP } from "./data-maps/record-maps.js";
 import { erasingOn } from "./erasure/erase-by-map.js";
 import { anonymising, bindingKeyring } from "./actors/actor-members.js";
 import { ANSWERS_ACTORS, TRANSITIONS_ACTORS } from "./actors/actor-tables.js";
-
-/** How many minted ids a new thread tries before it gives up (agbossjs/agboss#550). */
-const MINTED_THREAD_TRIES = 100;
 
 /**
  * `ExecutionRecordRepository` on MySQL (#265 S30, #482): threads with their owners, one
@@ -99,29 +95,11 @@ export class MySqlExecutionRecordRepository extends ExecutionRecordRepository {
     return reachedRuns(this.connection.pool, scope, page);
   }
 
-  /**
-   * A new thread (agbossjs/agboss#550): a caller's own id is kept as it is (the first one keeps it);
-   * a minted one the tenant has already — an `IdGenerator` that repeats its ids — is never handed
-   * out: the next one is minted, at most `MINTED_THREAD_TRIES` times, then `ExecutionError.ThreadIdsExhausted`
-   * (agbossjs/agboss#613).
-   */
-  async createThread(thread: NewThread): Promise<string> {
-    if (thread.threadId !== undefined) {
-      await threads.createOwnThread(
-        this.connection.pool,
-        thread,
-        thread.threadId,
-        this.clock.now(),
-      );
-      return thread.threadId;
-    }
-    for (let tries = 0; tries < MINTED_THREAD_TRIES; tries += 1) {
-      const id = this.idGenerator.newThreadId();
-      if (await threads.createThread(this.connection.pool, thread, id, this.clock.now())) return id;
-    }
-    throw new ExecutionError.ThreadIdsExhausted({
-      generator: idGeneratorNameOf(this.idGenerator),
-      tries: MINTED_THREAD_TRIES,
+  /** A new thread (agbossjs/agboss#550, #613): see `createThreadOf`. */
+  createThread(thread: NewThread): Promise<string> {
+    return threads.createThreadOf(this.connection.pool, thread, {
+      clock: this.clock,
+      idGenerator: this.idGenerator,
     });
   }
   async hasThread(workflow: string, tenantId: string, threadId: string): Promise<boolean> {
@@ -136,6 +114,17 @@ export class MySqlExecutionRecordRepository extends ExecutionRecordRepository {
   }
   append(record: NewTurn, context?: StatusContext): Promise<Turn> {
     return appendRecord(this.connection.pool, record, { now: this.clock.now(), context });
+  }
+  appendIfRunAbsent(
+    record: NewTurn,
+    context?: StatusContext,
+  ): Promise<{ readonly turn: Turn; readonly isNew: boolean }> {
+    return appendRecordOnce(this.connection.pool, record, { now: this.clock.now(), context });
+  }
+  pruneThreadTurns(
+    ...args: Parameters<ExecutionRecordRepository["pruneThreadTurns"]>
+  ): Promise<number> {
+    return pruneThreadRecords(this.connection.pool, ...args);
   }
   async complete(id: string, outcome: TurnOutcome, context?: StatusContext): Promise<void> {
     await completeRecord(this.connection.pool, id, outcome, { now: this.clock.now(), context });
@@ -222,11 +211,10 @@ export class MySqlExecutionRecordRepository extends ExecutionRecordRepository {
   ): Promise<void> {
     return answers.markPauseAnswerNotTaken(this.connection.pool, tenantId, rootExecutionId, answer);
   }
-  async findPauseAnswersByTenantIdAndRootExecutionId(
+  findPauseAnswersByTenantIdAndRootExecutionId(
     tenantId: string,
     rootExecutionId: string,
   ): Promise<PauseAnswerRecord[]> {
-    const texts = await answers.pauseAnswerTextsOf(this.connection.pool, tenantId, rootExecutionId);
-    return texts.map(pauseAnswerOfJson);
+    return answers.pauseAnswersOf(this.connection.pool, tenantId, rootExecutionId);
   }
 }

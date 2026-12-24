@@ -7,7 +7,7 @@ import type { Statements } from "./history.js";
  * The guard of a schema upgrade (agbossjs/agboss#1104, ADR-0034): the leases live on the database's
  * time — not released, finished or superseded, `expires_at` after `SYSDATE(3)` in ms — belong to
  * instances of the version being replaced (a new one cannot start before the migration), so a run
- * that applies migrations to a migrated database refuses while one exists.
+ * that applies a migration that is not online-safe to a migrated database refuses while one exists.
  */
 
 /** How many holders the error names. */
@@ -41,6 +41,11 @@ async function liveLeasesOf(database: Statements): Promise<{
     [SAMPLE_HOLDERS],
   );
   return { count, holders: holders.map((found) => HolderRow.parse(found).holder), remaining };
+}
+
+/** How many execution leases are live now (the baseline's lease table must exist). */
+export async function liveLeaseCountOf(database: Statements): Promise<number> {
+  return (await liveLeasesOf(database)).count;
 }
 
 /** Throws `MySqlLiveLeasesError` when an execution lease is live (the baseline's lease table exists). */

@@ -114,7 +114,7 @@ const COUNTS = `SELECT b.latest_snapshot_hash AS snapshot_hash, r.status AS stat
 
 /**
  * The snapshots nothing names: no instance alive since the instant, no resting (`paused`, `running`) execution's latest
- * build, no queued or running child. The application's lock keeps a registration out. Every removal names one snapshot by
+ * build, no queued or running child or root (a build proves itself fit for a waiting root by that snapshot). The application's lock keeps a registration out. Every removal names one snapshot by
  * its whole primary key (agbossjs/mysql#4): the subqueries of a `DELETE` read every row they reach under a shared lock —
  * a child another instance was claiming, an instance's heartbeat, a run's record or stamp, of any application, was
  * waited for. Which snapshots go is read without a lock; each is locked by its key and read again (the subqueries of a
@@ -126,7 +126,9 @@ const UNNAMED = `application_name = ?
     ON r.tenant_id = b.tenant_id AND r.run_id = b.root_execution_id
     WHERE b.application_name = ? AND r.status IN ('paused', 'running'))
   AND snapshot_hash NOT IN (SELECT q.snapshot_hash FROM agboss_child_execution_queue q
-    WHERE q.snapshot_hash IS NOT NULL AND q.status IN ('queued', 'running'))`;
+    WHERE q.snapshot_hash IS NOT NULL AND q.status IN ('queued', 'running'))
+  AND snapshot_hash NOT IN (SELECT w.snapshot_hash FROM agboss_root_execution_queue w
+    WHERE w.snapshot_hash IS NOT NULL AND w.status IN ('queued', 'running'))`;
 
 const UNNAMED_KEYS = `SELECT snapshot_hash FROM agboss_snapshots WHERE ${UNNAMED} ORDER BY snapshot_hash`;
 
@@ -141,7 +143,11 @@ const DELETE_SNAPSHOT =
 const HashRow = z.object({ snapshot_hash: z.string() });
 
 /** The sweep under the application's lock: every candidate locked first, then each deleted; how many went. */
-async function swept(client: Queryable, application: string, since: number): Promise<number> {
+export async function sweptSnapshots(
+  client: Queryable,
+  application: string,
+  since: number,
+): Promise<number> {
   await lockedOn(client, application);
   const at = [application, application, since, application];
   const unnamed: string[] = [];
@@ -155,12 +161,37 @@ async function swept(client: Queryable, application: string, since: number): Pro
   return removed;
 }
 
-/** The stamps, the resting reads and the sweep. */
+const FORGET_EXECUTION_BUILD =
+  "DELETE FROM agboss_execution_builds WHERE tenant_id = ? AND root_execution_id = ?";
+
+/**
+ * Removes the build identity of ended trees (agbossjs/agboss#1661): each by its whole primary key, in one transaction
+ * (a `DELETE` by a list of keys is planned as a range that locks rows past its ends). The number removed.
+ */
+async function forgotten(
+  client: Queryable,
+  trees: readonly { readonly tenantId: string; readonly rootExecutionId: string }[],
+): Promise<number> {
+  let removed = 0;
+  for (const tree of trees)
+    removed += await changesOf(client, FORGET_EXECUTION_BUILD, [
+      tree.tenantId,
+      tree.rootExecutionId,
+    ]);
+  return removed;
+}
+
+/** The stamps, the resting reads, the sweep and the forgetting. */
 export const executionsOf = (
   pool: () => MySqlPool,
 ): Pick<
   BuildStore,
-  "stampExecution" | "executionBuild" | "strandedRoots" | "restingCounts" | "sweepSnapshots"
+  | "stampExecution"
+  | "executionBuild"
+  | "strandedRoots"
+  | "restingCounts"
+  | "sweepSnapshots"
+  | "forgetExecutionBuilds"
 > => ({
   stampExecution: (stamp) => pool().inTransaction((client) => stamped(client, stamp)),
   executionBuild: (tenantId, rootExecutionId) =>
@@ -169,5 +200,9 @@ export const executionsOf = (
   restingCounts: async (application) =>
     (await rowsOf(pool(), COUNTS, [application])).map(countOfRow),
   sweepSnapshots: (application, since) =>
-    pool().inTransaction((client) => swept(client, application, since)),
+    pool().inTransaction((client) => sweptSnapshots(client, application, since)),
+  forgetExecutionBuilds: (trees) =>
+    trees.length === 0
+      ? Promise.resolve(0)
+      : pool().inTransaction((client) => forgotten(client, trees)),
 });

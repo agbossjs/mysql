@@ -29,6 +29,7 @@ tests
 tsconfig.base.json
 tsconfig.build.json
 tsconfig.json
+tsconfig.processes.json
 vitest.config.ts
 vitest.faults.config.ts
 vitest.mutation.config.ts

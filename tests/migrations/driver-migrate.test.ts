@@ -21,7 +21,15 @@ describe("MySqlDriver's migrate hook", () => {
     const first = await migrateWithDriver(resolvedOf(url, "app_"), { allowLiveLeases: false });
     const second = await migrateWithDriver(resolvedOf(url, "app_"), { allowLiveLeases: false });
 
-    expect(first).toEqual({ applied: ["baseline_0_1_3", "0_1_3_steer_fence"] });
+    expect(first).toEqual({
+      applied: [
+        "baseline_0_1_3",
+        "0_1_3_steer_fence",
+        "0_1_4_build_is_worker",
+        "0_1_4_root_execution_queue",
+        "0_1_4_execution_stream",
+      ],
+    });
     expect(second).toEqual({ applied: [] });
     expect(await historyRowsOf(url, "app_")).toEqual(PACKAGE_HISTORY);
   });

@@ -7,10 +7,12 @@ import {
   assertSameBaseline,
   historyIfAnyOf,
   MigrationStatus,
+  pendingMigrations,
   type Statements,
 } from "./history.js";
 import { DEFAULT_LEASE_WAIT, waitForLeasesToLapse, type LeaseWait } from "./live-leases.js";
 import { migrateWith } from "./migrate.js";
+import { stoppingSteps } from "./online-only.js";
 import { MigrationSession } from "./migration-session.js";
 
 /** What the start-up check is given: the database, its prefix and pool, the setup and the migrations. */
@@ -57,10 +59,11 @@ export async function checkSchema(check: SchemaCheck): Promise<void> {
     throw new MySqlSchemaMissingError({ applied, expected });
   }
   const allowLiveLeases = check.allowLiveLeases === true;
-  // no rolling upgrade across a schema change (ADR-0034): with migrations pending on a migrated
+  // no rolling upgrade across a step that is not online-safe (ADR-0034): with one pending on a migrated
   // database the start waits for live leases to lapse and refuses while one is live; the run checks
   // again under its lock (a lease taken meanwhile fails it too)
-  if (applied > 0 && !allowLiveLeases) await leasesLapsed(check);
+  const isStopping = stoppingSteps(pendingMigrations(files, history), history).length > 0;
+  if (isStopping && !allowLiveLeases) await leasesLapsed(check);
   await migrateWith({ url: check.url, tablePrefix: check.tablePrefix, allowLiveLeases }, files);
 }
 

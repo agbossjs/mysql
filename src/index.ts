@@ -47,6 +47,7 @@ export {
   MySqlSchemaIncompatibleError,
   MySqlSchemaMissingError,
   MySqlSchemaTooNewError,
+  MySqlStopRequiredError,
   SUPPORTED_MYSQL,
   type MySqlLiveLeasesErrorOptions,
   type MySqlMigrationOptions,
@@ -54,8 +55,17 @@ export {
   type MySqlSchemaVersions,
   type MySqlLedgerMarkMissingErrorOptions,
   type MySqlSettingsErrorOptions,
+  type MySqlStopRequiredErrorOptions,
   type MySqlUnsupportedVersionErrorOptions,
 } from "./errors.js";
+export { MySqlExecutionStreamRepository } from "./stores/mysql-execution-stream.repository.js";
+export { MySqlRootExecutionQueueRepository } from "./stores/mysql-root-execution-queue.repository.js";
+export type {
+  CodecBlocked,
+  RootClaimCodecs,
+  RootClaimEligibility,
+} from "./stores/root-queue/root-claims.js";
+export type { ProbedTree } from "./stores/erasure/holds-data.js";
 export { MySqlExecutionLeaseRepository } from "./stores/mysql-execution-lease.repository.js";
 // the layers `MySqlExecutionLeaseRepository` is built on (its public type names them)
 export { MySqlLeaseMarks } from "./stores/mysql-lease-marks.repository.js";

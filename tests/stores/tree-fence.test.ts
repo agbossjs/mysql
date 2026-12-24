@@ -3,6 +3,7 @@ import { seconds } from "@agboss/core/units";
 import { describe, expect, it } from "vitest";
 import type { Queryable } from "../../src/connection/query.js";
 import {
+  heldFence,
   inheritFence,
   lockedFence,
   rootTokenOf,
@@ -230,6 +231,29 @@ describe("the statements of the fence row's locked read", () => {
       "INSERT INTO agboss_tree_fences (tenant_id, root_execution_id) VALUES (?, ?)",
     );
     expect(sent[2]).toMatch(/FOR SHARE$/u);
+  });
+
+  it("a fence held for a write that is no claim is read shared, and one that is not there is locked by its key and left out", async () => {
+    const { connection, leases } = marksOn(database);
+    await leases.requestPause(tree("held-there"), { mode: InterruptMode.Immediate });
+    const sent: string[] = [];
+    const held = (root: string) =>
+      connection.pool.inTransaction((client) =>
+        heldFence(recording(client, sent), tree(root), "is_externally_paused"),
+      );
+
+    expect(await held("held-there")).toEqual({ is_externally_paused: true });
+    expect(await fenceOf("held-there")).toBeDefined();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(/FOR SHARE$/u);
+    sent.length = 0;
+    expect(await held("held-none")).toBeUndefined();
+    expect(sent.map((sql) => sql.split(" ").slice(0, 3).join(" "))).toEqual([
+      "SELECT is_externally_paused FROM",
+      "INSERT INTO agboss_tree_fences",
+      "DELETE FROM agboss_tree_fences",
+    ]);
+    expect(await fenceOf("held-none")).toBeUndefined();
   });
 
   it("the inheritance of a tree with no fence row seeds it locked, then raises nothing (no mark)", async () => {

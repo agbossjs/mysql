@@ -75,6 +75,14 @@ export async function reachOf(
   return { scope, roots, executions, threads };
 }
 
+/**
+ * What an owner's threads add. A collection that carries the owner is selected by it (and by root and execution), never by a
+ * thread id another claim named: of its rows only one that names no owner is the owner's by lying in such a thread, and a row
+ * another owner names is never taken through a thread.
+ */
+const throughThreads = (thread: string, owner: string | undefined): string =>
+  owner === undefined ? inListOf(thread) : `(${inListOf(thread)} AND COALESCE(${owner}, '') = '')`;
+
 /** The alternatives of a collection below a tenant: each key it shares with the scope, with its parameter. */
 function alternativesOf(
   keys: DataMapCollection["keys"],
@@ -91,13 +99,8 @@ function alternativesOf(
       : [keys[DataKey.Thread], reach.scope.threadId];
   if (ownKey !== undefined) found.push([`${ownKey} = ?`, ownValue]);
   const thread = keys[DataKey.Thread];
-  // a collection that carries the owner is selected by it (and by root and execution), never by a thread id another claim named
-  if (
-    thread !== undefined &&
-    keys[DataKey.Owner] === undefined &&
-    reach.scope.kind === ErasureKind.Owner
-  )
-    found.push([inListOf(thread), jsonOf(reach.threads)]);
+  if (thread !== undefined && reach.scope.kind === ErasureKind.Owner)
+    found.push([throughThreads(thread, keys[DataKey.Owner]), jsonOf(reach.threads)]);
   return found;
 }
 

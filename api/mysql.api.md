@@ -49,8 +49,9 @@ import { DatabaseDriver } from '@agboss/core/stores';
 import { DataMap } from '@agboss/core';
 import { DriverTimeouts } from '@agboss/core/stores';
 import { EffectKey } from '@agboss/core/stores';
-import { EndedTree } from '@agboss/core/stores';
-import { EndedTree as EndedTree_2 } from '@agboss/core';
+import { EndedTree } from '@agboss/core';
+import { EndedTree as EndedTree_2 } from '@agboss/core/stores';
+import { EnqueueRootOutcome } from '@agboss/core';
 import type { EnvRef } from '@agboss/core';
 import { ErasureCancelOutcome } from '@agboss/core';
 import { ErasureJob } from '@agboss/core';
@@ -74,6 +75,10 @@ import { ExecutionRecordRepository } from '@agboss/core';
 import { ExecutionRecordStatus } from '@agboss/core';
 import { ExecutionRecordStatusQuery } from '@agboss/core/stores';
 import { ExecutionSteerEntry } from '@agboss/core';
+import { ExecutionStreamAppendOptions } from '@agboss/core';
+import { ExecutionStreamRepository } from '@agboss/core';
+import { ExecutionStreamSlice } from '@agboss/core';
+import { ExecutionStreamTreeKey } from '@agboss/core';
 import { ExecutionTree } from '@agboss/core';
 import { ExecutionTree as ExecutionTree_2 } from '@agboss/core/stores';
 import { ExecutionTreeRepository } from '@agboss/core';
@@ -90,6 +95,7 @@ import { IdGenerator } from '@agboss/core';
 import type { InterruptMode } from '@agboss/core';
 import { LatestByStepCheckpointSaver } from '@agboss/core/stores';
 import { LedgerEntry } from '@agboss/core';
+import { Logger } from '@agboss/core';
 import { MeshRequestKey } from '@agboss/core';
 import { MeshRequestRecord } from '@agboss/core';
 import { MeshRequestRepository } from '@agboss/core';
@@ -141,13 +147,18 @@ import { PendingWrite } from '@agboss/core/stores';
 import { PollSchedule } from '@agboss/core/stores';
 import type { PoolConnection } from 'mysql2/promise';
 import { QueuedChildExecution } from '@agboss/core';
+import { QueuedRootExecution } from '@agboss/core';
 import { RateLimitLease } from '@agboss/core';
 import { RateLimitRepository } from '@agboss/core';
 import { ResolvedSettings } from '@agboss/core/stores';
+import { RootExecutionQueueCounts } from '@agboss/core';
+import { RootExecutionQueueRepository } from '@agboss/core';
 import { RunnableConfig } from '@agboss/core/stores';
+import { RunningRootPage } from '@agboss/core';
 import { SchemaSetup } from '@agboss/core/stores';
 import { ScopedTreePage } from '@agboss/core';
 import type { SecretRef } from '@agboss/core';
+import { SequencedExecutionEvent } from '@agboss/core';
 import type { SetAsideMailbox } from '@agboss/core/stores';
 import { StatusContext } from '@agboss/core/stores';
 import type { SteerClaim } from '@agboss/core';
@@ -164,6 +175,9 @@ import { TreeKeys } from '@agboss/core';
 import type { TreeMarks } from '@agboss/core';
 import { Turn } from '@agboss/core';
 import { TurnOutcome } from '@agboss/core';
+
+// @public
+export type CodecBlocked = Awaited<ReturnType<NonNullable<RootExecutionQueueRepository["codecBlocked"]>>>;
 
 // @public
 export const DEFAULT_COMMAND_TIMEOUT = 10000;
@@ -189,16 +203,18 @@ export function migrateMySql(options: MigrateMySqlOptions): Promise<MySqlMigrati
 // @public
 export interface MigrateMySqlOptions {
     readonly allowLiveLeases?: boolean;
+    readonly dryRun?: boolean;
+    readonly onlineOnly?: boolean;
     readonly signal?: AbortSignal;
     readonly tablePrefix?: string;
     readonly url: string;
 }
 
 // @public
-export const MYSQL_DURABLE_STORES: readonly [typeof MySqlExecutionTreeRepository, typeof MySqlExecutionRecordRepository, typeof MySqlPausedExecutionRepository, typeof MySqlCheckpointSaver, typeof MySqlExecutionAuditLogRepository, typeof MySqlCostLedgerRepository, typeof MySqlExecutionHistoryRepository, typeof MySqlMeshRequestRepository, typeof MySqlA2ATaskRepository, typeof MySqlA2ADirectMessageRepository];
+export const MYSQL_DURABLE_STORES: readonly [typeof MySqlExecutionTreeRepository, typeof MySqlRootExecutionQueueRepository, typeof MySqlExecutionStreamRepository, typeof MySqlExecutionRecordRepository, typeof MySqlPausedExecutionRepository, typeof MySqlCheckpointSaver, typeof MySqlExecutionAuditLogRepository, typeof MySqlCostLedgerRepository, typeof MySqlExecutionHistoryRepository, typeof MySqlMeshRequestRepository, typeof MySqlA2ATaskRepository, typeof MySqlA2ADirectMessageRepository];
 
 // @public
-export const MYSQL_STORES: readonly [typeof MySqlExecutionLeaseRepository, typeof MySqlChildExecutionQueueRepository, typeof MySqlRateLimitRepository, typeof MySqlFencedEffectRepository, typeof MySqlOutboundCallRepository, typeof MySqlExecutionTreeRepository, typeof MySqlExecutionRecordRepository, typeof MySqlPausedExecutionRepository, typeof MySqlCheckpointSaver, typeof MySqlExecutionAuditLogRepository, typeof MySqlCostLedgerRepository, typeof MySqlExecutionHistoryRepository, typeof MySqlMeshRequestRepository, typeof MySqlA2ATaskRepository, typeof MySqlA2ADirectMessageRepository];
+export const MYSQL_STORES: readonly [typeof MySqlExecutionLeaseRepository, typeof MySqlChildExecutionQueueRepository, typeof MySqlRateLimitRepository, typeof MySqlFencedEffectRepository, typeof MySqlOutboundCallRepository, typeof MySqlExecutionTreeRepository, typeof MySqlRootExecutionQueueRepository, typeof MySqlExecutionStreamRepository, typeof MySqlExecutionRecordRepository, typeof MySqlPausedExecutionRepository, typeof MySqlCheckpointSaver, typeof MySqlExecutionAuditLogRepository, typeof MySqlCostLedgerRepository, typeof MySqlExecutionHistoryRepository, typeof MySqlMeshRequestRepository, typeof MySqlA2ATaskRepository, typeof MySqlA2ADirectMessageRepository];
 
 // @public
 export class MySqlA2ADirectMessageRepository extends A2ADirectMessageRepository {
@@ -415,7 +431,7 @@ export abstract class MySqlErasureLeases extends MySqlLeaseMarks {
 export class MySqlExecutionAuditLogRepository extends ExecutionAuditLogRepository {
     constructor(connection: MySqlConnection);
     static readonly dataMap: DataMap;
-    deleteExpired(cutoff: Date, isEnded: EndedTree_2): Promise<number>;
+    deleteExpired(cutoff: Date, isEnded: EndedTree): Promise<number>;
     // (undocumented)
     findAllByTenantIdAndRootExecutionIdOrderByOccurredAt(tenantId: string, rootExecutionId: string): Promise<readonly ExecutionAuditEventRecord[]>;
     // (undocumented)
@@ -486,6 +502,11 @@ export class MySqlExecutionRecordRepository extends ExecutionRecordRepository {
     // (undocumented)
     append(record: NewTurn, context?: StatusContext): Promise<Turn>;
     // (undocumented)
+    appendIfRunAbsent(record: NewTurn, context?: StatusContext): Promise<{
+        readonly turn: Turn;
+        readonly isNew: boolean;
+    }>;
+    // (undocumented)
     before(tenantId: string, threadId: string, turnId: string, limit: number): Promise<Turn[]>;
     readonly bindActorKeyring: (keyring: ActorKeyring | undefined) => void;
     get builds(): BuildStore;
@@ -500,7 +521,7 @@ export class MySqlExecutionRecordRepository extends ExecutionRecordRepository {
     createThread(thread: NewThread): Promise<string>;
     static readonly dataMap: DataMap;
     // (undocumented)
-    deleteIdleThreads(cutoffs: ReadonlyMap<string, Date>, isEnded: EndedTree): Promise<number>;
+    deleteIdleThreads(cutoffs: ReadonlyMap<string, Date>, isEnded: EndedTree_2): Promise<number>;
     readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
     // (undocumented)
     findByStatus(query: ExecutionRecordStatusQuery): Promise<Page<Turn>>;
@@ -520,6 +541,8 @@ export class MySqlExecutionRecordRepository extends ExecutionRecordRepository {
     markPauseAnswerNotTaken(tenantId: string, rootExecutionId: string, answer: PauseAnswerRecord): Promise<void>;
     // (undocumented)
     ping(): Promise<void>;
+    // (undocumented)
+    pruneThreadTurns(...args: Parameters<ExecutionRecordRepository["pruneThreadTurns"]>): Promise<number>;
     reachOfScope(...input: Parameters<ErasureReach["reachOfScope"]>): ReturnType<ErasureReach["reachOfScope"]>;
     // (undocumented)
     savePauseAnswer(tenantId: string, rootExecutionId: string, answer: PauseAnswerRecord): Promise<void>;
@@ -536,6 +559,21 @@ export class MySqlExecutionRecordRepository extends ExecutionRecordRepository {
     turnNumber(tenantId: string, threadId: string, turnId: string): Promise<number>;
     // (undocumented)
     uncovered(tenantId: string, threadId: string, memory: string): Promise<Turn[]>;
+}
+
+// @public
+export class MySqlExecutionStreamRepository extends ExecutionStreamRepository {
+    constructor(connection: MySqlConnection, clock: Clock, logger: Logger);
+    // (undocumented)
+    appendBatch(tree: ExecutionStreamTreeKey, events: readonly Omit<SequencedExecutionEvent, "sequence">[], options: ExecutionStreamAppendOptions): Promise<number>;
+    static readonly dataMap: DataMap;
+    deleteExpired(cutoff: Date, isEnded: EndedTree): Promise<number>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
+    readonly holdsDataOf: (tree: ProbedTree) => Promise<boolean>;
+    // (undocumented)
+    ping(): Promise<void>;
+    // (undocumented)
+    readAfter(tree: ExecutionTree, afterSequence: number, limit: number): Promise<ExecutionStreamSlice | undefined>;
 }
 
 // @public
@@ -709,6 +747,7 @@ export interface MySqlMigrationOptions {
 export interface MySqlMigrationReport {
     readonly applied: readonly MySqlAppliedMigration[];
     readonly database: string;
+    readonly dryRun?: true;
     readonly tablePrefix: string;
     readonly version: number;
 }
@@ -915,6 +954,41 @@ export class MySqlRateLimitRepository extends RateLimitRepository {
 }
 
 // @public
+export class MySqlRootExecutionQueueRepository extends RootExecutionQueueRepository {
+    constructor(connection: MySqlConnection, clock: Clock, applicationContext: ApplicationContext, logger: Logger);
+    // (undocumented)
+    claimNextQueued(eligibility?: RootClaimEligibility, codecs?: RootClaimCodecs): Promise<QueuedRootExecution | undefined>;
+    // (undocumented)
+    codecBlocked(codecs: RootClaimCodecs, limit: number): Promise<CodecBlocked>;
+    // (undocumented)
+    completeByTenantIdAndExecutionId(tenantId: string, executionId: string, status: ExecutionRecordStatus): Promise<boolean>;
+    // (undocumented)
+    completeIfClaimed(tenantId: string, executionId: string, claimedAt: Date, status: ExecutionRecordStatus): Promise<boolean>;
+    // (undocumented)
+    countByStatus(): Promise<RootExecutionQueueCounts>;
+    static readonly dataMap: DataMap;
+    deleteExpiredBefore(cutoff: Date): Promise<number>;
+    // (undocumented)
+    enqueue(root: QueuedRootExecution): Promise<EnqueueRootOutcome>;
+    readonly eraseData: (target: ErasureTarget) => Promise<StoreErasure>;
+    // (undocumented)
+    findByTenantIdAndExecutionId(tenantId: string, executionId: string): Promise<QueuedRootExecution | undefined>;
+    // (undocumented)
+    findRunningByStatus(limit: number, after?: string): Promise<RunningRootPage>;
+    readonly holdsDataOf: (tree: ProbedTree) => Promise<boolean>;
+    // (undocumented)
+    ping(): Promise<void>;
+    // (undocumented)
+    releasePinnedBuildForExperiment(experimentId: string): Promise<number>;
+    // (undocumented)
+    requeueIfClaimed(tenantId: string, executionId: string, claimedAt: Date): Promise<boolean>;
+    // (undocumented)
+    withdrawQueuedByExecutionId(tenantId: string, executionId: string): Promise<boolean>;
+    // (undocumented)
+    withdrawQueuedByThread(tenantId: string, threadId: string): Promise<readonly QueuedRootExecution[]>;
+}
+
+// @public
 export class MySqlSchemaIncompatibleError extends AGBossError {
     constructor(options: MySqlSchemaIncompatibleErrorOptions);
     // (undocumented)
@@ -1024,6 +1098,24 @@ export abstract class MySqlSteerLeases extends MySqlErasureLeases {
 }
 
 // @public
+export class MySqlStopRequiredError extends AGBossError {
+    constructor(options: MySqlStopRequiredErrorOptions);
+    // (undocumented)
+    static readonly code: "mysql.stop-required";
+    // (undocumented)
+    readonly code: typeof MySqlStopRequiredError.code;
+    // (undocumented)
+    name: string;
+    // (undocumented)
+    readonly steps: readonly string[];
+}
+
+// @public
+export interface MySqlStopRequiredErrorOptions {
+    readonly steps: readonly string[];
+}
+
+// @public
 export interface MySqlTransaction {
     query(sql: string, parameters?: MySqlParameters): Promise<MySqlAnswer>;
 }
@@ -1046,7 +1138,23 @@ export interface MySqlUnsupportedVersionErrorOptions {
 }
 
 // @public
+export interface ProbedTree {
+    readonly executionIds: readonly string[];
+    // (undocumented)
+    readonly rootExecutionId: string;
+    // (undocumented)
+    readonly tenantId: string;
+    readonly threadId?: string | undefined;
+}
+
+// @public
 export function requireMySqlTransaction(): MySqlTransaction;
+
+// @public (undocumented)
+export type RootClaimCodecs = NonNullable<Parameters<RootExecutionQueueRepository["claimNextQueued"]>[1]>;
+
+// @public
+export type RootClaimEligibility = NonNullable<Parameters<RootExecutionQueueRepository["claimNextQueued"]>[0]>;
 
 export { SchemaSetup }
 
@@ -1120,9 +1228,15 @@ export const SUPPORTED_MYSQL = "MySQL 8.0.22 or later (8.0.x, 8.4 LTS)";
 // src/errors.ts - (ae-undocumented) Missing documentation for "name".
 // src/errors.ts - (ae-undocumented) Missing documentation for "count".
 // src/errors.ts - (ae-undocumented) Missing documentation for "holders".
+// src/errors.ts - (ae-undocumented) Missing documentation for "code".
+// src/errors.ts - (ae-undocumented) Missing documentation for "code".
+// src/errors.ts - (ae-undocumented) Missing documentation for "name".
+// src/errors.ts - (ae-undocumented) Missing documentation for "steps".
 // src/migrations/migrate.ts - (ae-undocumented) Missing documentation for "version".
 // src/migrations/migrate.ts - (ae-undocumented) Missing documentation for "name".
 // src/stores/actors/mysql-actors.ts - (ae-undocumented) Missing documentation for "seeder".
+// src/stores/erasure/holds-data.ts - (ae-undocumented) Missing documentation for "tenantId".
+// src/stores/erasure/holds-data.ts - (ae-undocumented) Missing documentation for "rootExecutionId".
 // src/stores/mysql-a2a-direct-message.repository.ts - (ae-undocumented) Missing documentation for "store".
 // src/stores/mysql-a2a-direct-message.repository.ts - (ae-undocumented) Missing documentation for "ping".
 // src/stores/mysql-a2a-direct-message.repository.ts - (ae-undocumented) Missing documentation for "saveIfAbsent".
@@ -1190,6 +1304,8 @@ export const SUPPORTED_MYSQL = "MySQL 8.0.22 or later (8.0.x, 8.4 LTS)";
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "hasThread".
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "threadOwner".
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "append".
+// src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "appendIfRunAbsent".
+// src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "pruneThreadTurns".
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "complete".
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "completeIfStatus".
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "completeUnlessInterrupted".
@@ -1209,6 +1325,9 @@ export const SUPPORTED_MYSQL = "MySQL 8.0.22 or later (8.0.x, 8.4 LTS)";
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "savePauseAnswer".
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "markPauseAnswerNotTaken".
 // src/stores/mysql-execution-record.repository.ts - (ae-undocumented) Missing documentation for "findPauseAnswersByTenantIdAndRootExecutionId".
+// src/stores/mysql-execution-stream.repository.ts - (ae-undocumented) Missing documentation for "ping".
+// src/stores/mysql-execution-stream.repository.ts - (ae-undocumented) Missing documentation for "appendBatch".
+// src/stores/mysql-execution-stream.repository.ts - (ae-undocumented) Missing documentation for "readAfter".
 // src/stores/mysql-execution-tree.repository.ts - (ae-undocumented) Missing documentation for "ping".
 // src/stores/mysql-execution-tree.repository.ts - (ae-undocumented) Missing documentation for "saveIfAbsentInTree".
 // src/stores/mysql-execution-tree.repository.ts - (ae-undocumented) Missing documentation for "findByIdInTree".
@@ -1292,6 +1411,20 @@ export const SUPPORTED_MYSQL = "MySQL 8.0.22 or later (8.0.x, 8.4 LTS)";
 // src/stores/mysql-rate-limit.repository.ts - (ae-undocumented) Missing documentation for "clearWindow".
 // src/stores/mysql-rate-limit.repository.ts - (ae-undocumented) Missing documentation for "pauseUntil".
 // src/stores/mysql-rate-limit.repository.ts - (ae-undocumented) Missing documentation for "pausedUntil".
+// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "ping".
+// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "enqueue".
+// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "findByTenantIdAndExecutionId".
+// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "claimNextQueued".
+// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "codecBlocked".
+// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "requeueIfClaimed".
+// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "completeIfClaimed".
+// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "completeByTenantIdAndExecutionId".
+// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "withdrawQueuedByThread".
+// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "withdrawQueuedByExecutionId".
+// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "releasePinnedBuildForExperiment".
+// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "findRunningByStatus".
+// src/stores/mysql-root-execution-queue.repository.ts - (ae-undocumented) Missing documentation for "countByStatus".
+// src/stores/root-queue/root-claims.ts - (ae-undocumented) Missing documentation for "RootClaimCodecs".
 
 // (No @packageDocumentation comment for this package)
 

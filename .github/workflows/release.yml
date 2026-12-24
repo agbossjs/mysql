@@ -28,7 +28,9 @@ on:
       - scripts/release/**
       - package.json
       - .agboss-version.json
+      - scripts/pack-framework.mjs
       - scripts/pin-framework.mjs
+      - scripts/install-packed.mjs
       - package-lock.json
   workflow_dispatch:
 
@@ -48,6 +50,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # as in ci.yml: the package is built on the core it is pinned to, which between two releases is a commit npm does not have
+      - name: Resolve the pinned framework
+        id: pin
+        run: |
+          echo "sha=$(node -p "require('./.agboss-version.json').frameworkSha")" >> "$GITHUB_OUTPUT"
+          echo "source=$(node -p "require('./.agboss-version.json').source ?? 'commit'")" >> "$GITHUB_OUTPUT"
+
+      - name: Check out agbossjs/agboss at the pinned SHA
+        if: steps.pin.outputs.source != 'registry'
+        uses: actions/checkout@v7
+        with:
+          repository: agbossjs/agboss
+          ref: ${{ steps.pin.outputs.sha }}
+          path: .agboss-source
+
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -58,6 +75,13 @@ jobs:
 
       - name: The release plan (problems of the release moment are reported, not refused)
         run: node scripts/release/release-plan.mjs --dry-run
+
+      - name: Pack @agboss/core as pinned and install the tarball
+        env:
+          AGBOSS_REPO_DIR: .agboss-source
+        run: |
+          npm run pack:framework
+          npm run install:packed
 
       - name: Build
         run: npm run build

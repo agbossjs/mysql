@@ -3,12 +3,13 @@ import { MySqlMigrationChangedError } from "../errors.js";
 import { DATABASE_MS } from "../stores/store-time.js";
 import { migrationsIn, newestVersionOf, statementsOf, type MigrationFile } from "./files.js";
 import {
-  appliedVersionOf,
   HISTORY_TABLE,
+  historyIfAnyOf,
   historyOf,
   pendingMigrations,
   type RecordedMigration,
 } from "./history.js";
+import { assertOnlineOnly, stoppingSteps } from "./online-only.js";
 import { refuseLiveLeases } from "./live-leases.js";
 import { LOCK_WAIT_SECONDS, lockNameOf, underLock } from "./migration-lock.js";
 import { MigrationSession } from "./migration-session.js";
@@ -23,10 +24,17 @@ export interface MigrateMySqlOptions {
   readonly signal?: AbortSignal;
   /**
    * Migrate although an execution lease is live (agbossjs/agboss#1104). Unset → a run that would
-   * apply a migration to a database already migrated refuses (`MySqlLiveLeasesError`): a schema
-   * upgrade is stop the old instances → migrate → deploy.
+   * apply a migration that is not online-safe to a database already migrated refuses
+   * (`MySqlLiveLeasesError`): such an upgrade is stop the old instances → migrate → deploy.
    */
   readonly allowLiveLeases?: boolean;
+  /**
+   * Apply only what the previous build survives (`agboss db migrate --online-only`): a pending migration that is not
+   * online-safe on a database migrated before refuses the run (`MySqlStopRequiredError`) before any is applied.
+   */
+  readonly onlineOnly?: boolean;
+  /** Apply nothing — not even the history table: the report's `applied` lists what the run would apply, `dryRun` is `true`. */
+  readonly dryRun?: boolean;
 }
 
 /** What `migrateWith` takes: `MigrateMySqlOptions` with fields possibly unset by name, and each lock wait's length. */
@@ -35,6 +43,8 @@ export interface MigrationRunOptions {
   readonly tablePrefix?: string | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly allowLiveLeases?: boolean | undefined;
+  readonly onlineOnly?: boolean | undefined;
+  readonly dryRun?: boolean | undefined;
   /** Seconds one `GET_LOCK` waits before the signal is looked at again (default `LOCK_WAIT_SECONDS`). */
   readonly lockWaitSeconds?: number | undefined;
 }
@@ -55,6 +65,8 @@ export interface MySqlMigrationReport {
   readonly applied: readonly MySqlAppliedMigration[];
   /** The newest migration applied to the database now. */
   readonly version: number;
+  /** `true` for a dry run: `applied` is what the run would have applied, and nothing was. */
+  readonly dryRun?: true;
 }
 
 /**
@@ -89,7 +101,13 @@ export async function migrateWith(
     };
     const run = { session, files, prefix, options };
     const applied = await underLock(session, request, () => migrateLocked(run));
-    return { database, tablePrefix: prefix, applied, version: newestVersionOf(files) };
+    return {
+      database,
+      tablePrefix: prefix,
+      applied,
+      version: newestVersionOf(files),
+      ...(options.dryRun === true ? { dryRun: true as const } : {}),
+    };
   } finally {
     await session.end();
   }
@@ -103,14 +121,27 @@ interface MigrationRun {
   readonly options: MigrationRunOptions;
 }
 
-async function migrateLocked(run: MigrationRun): Promise<readonly MySqlAppliedMigration[]> {
+/** The history, and the migrations a run applies: checked against `onlineOnly` before anything is applied. */
+async function plannedOf(
+  run: MigrationRun,
+): Promise<{ history: readonly RecordedMigration[]; pending: readonly MigrationFile[] }> {
   const { session, files, options } = run;
-  options.signal?.throwIfAborted();
-  await session.execute(session.prefixed(HISTORY_TABLE));
-  const history = await historyOf(session);
+  // a dry run changes nothing, the history table included: a database that has none has applied nothing
+  if (options.dryRun !== true) await session.execute(session.prefixed(HISTORY_TABLE));
+  const history =
+    options.dryRun === true ? await historyIfAnyOf(session) : await historyOf(session);
   const pending = pendingMigrations(files, history);
-  // a database migrated before (an applied migration) is an upgrade: its leases are guarded
-  if (pending.length > 0 && appliedVersionOf(history) > 0 && options.allowLiveLeases !== true)
+  if (options.onlineOnly === true) assertOnlineOnly(pending, history);
+  return { history, pending };
+}
+
+async function migrateLocked(run: MigrationRun): Promise<readonly MySqlAppliedMigration[]> {
+  const { session, options } = run;
+  options.signal?.throwIfAborted();
+  const { history, pending } = await plannedOf(run);
+  if (options.dryRun === true) return pending.map(({ version, name }) => ({ version, name }));
+  // an upgrade with a step the previous build does not survive: its leases are guarded; an online-safe step waits for none
+  if (stoppingSteps(pending, history).length > 0 && options.allowLiveLeases !== true)
     await refuseLiveLeases(session);
   const applied: MySqlAppliedMigration[] = [];
   for (const file of pending) {

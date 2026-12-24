@@ -24,7 +24,7 @@ describe("the data maps' keys", () => {
     expect(maps).toHaveLength(MYSQL_STORES.length);
   });
 
-  it.each(collections)("%s declares every key column it has", (_name, collection) => {
+  it.each(collections)("%s declares every key column it has", (name, collection) => {
     expect(Object.values(collection.keys).every((column) => column in collection.columns)).toBe(
       true,
     );
@@ -34,8 +34,16 @@ describe("the data maps' keys", () => {
       expect([collection.keys[DataKey.Root], collection.keys[DataKey.Execution]]).toContain(
         "root_execution_id",
       );
-    if ("execution_id" in collection.columns)
-      expect(collection.keys[DataKey.Execution]).toBe("execution_id");
+    if (!("execution_id" in collection.columns)) return;
+    if (name === "agboss_execution_stream_events") {
+      // who of the tree published the event: a stream is erased by its tree, thread or owner, as the core's map says
+      expect(Object.values(collection.keys)).not.toContain("execution_id");
+      expect(collection.keys[DataKey.Root]).toBe("root_execution_id");
+      return;
+    }
+    // a queued root is a tree of its own: its execution id is the tree's root, as the core's map says
+    const ownId = name === "agboss_root_execution_queue" ? DataKey.Root : DataKey.Execution;
+    expect(collection.keys[ownId]).toBe("execution_id");
   });
 
   it("a collection that holds no actor says nothing of actor columns", () => {

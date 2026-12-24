@@ -1,4 +1,5 @@
-import type { NewThread } from "@agboss/core";
+import { ExecutionError, type Clock, type IdGenerator, type NewThread } from "@agboss/core";
+import { idGeneratorNameOf } from "@agboss/core/stores";
 import { z } from "zod";
 import { changesOf, firstRowOf, type Queryable } from "../../connection/query.js";
 import type { MySqlPool } from "../../connection/pool.js";
@@ -101,4 +102,31 @@ export async function threadOwnerOf(
   const { owner, is_swept: isSwept } = OwnerRow.parse(row);
   // a swept thread is the owner's emptied tombstone: only its owner may restart it
   return { owner: owner ?? undefined, ...(isSwept ? { isSwept: true as const } : {}) };
+}
+
+/** How many minted ids a new thread tries before it gives up (agbossjs/agboss#550). */
+const MINTED_THREAD_TRIES = 100;
+
+/**
+ * A new thread (agbossjs/agboss#550): a caller's own id is kept as it is (the first one keeps it); a minted one the
+ * tenant has already — an `IdGenerator` that repeats its ids — is never handed out: the next one is minted, at most
+ * `MINTED_THREAD_TRIES` times, then `ExecutionError.ThreadIdsExhausted` (agbossjs/agboss#613).
+ */
+export async function createThreadOf(
+  pool: MySqlPool,
+  thread: NewThread,
+  ids: { readonly clock: Clock; readonly idGenerator: IdGenerator },
+): Promise<string> {
+  if (thread.threadId !== undefined) {
+    await createOwnThread(pool, thread, thread.threadId, ids.clock.now());
+    return thread.threadId;
+  }
+  for (let tries = 0; tries < MINTED_THREAD_TRIES; tries += 1) {
+    const id = ids.idGenerator.newThreadId();
+    if (await createThread(pool, thread, id, ids.clock.now())) return id;
+  }
+  throw new ExecutionError.ThreadIdsExhausted({
+    generator: idGeneratorNameOf(ids.idGenerator),
+    tries: MINTED_THREAD_TRIES,
+  });
 }

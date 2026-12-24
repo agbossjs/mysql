@@ -13,7 +13,7 @@ import { MySqlConnection } from "../connection/mysql-connection.js";
 import type { Queryable } from "../connection/query.js";
 import { checkCancel } from "./cancel-fence.js";
 import { checkFence } from "./fence.js";
-import { removedExpiredEffects } from "./fenced-effects/effect-retention.js";
+import { freedLocks, removedExpiredEffects } from "./fenced-effects/effect-retention.js";
 import { insertRowOf, replayOf, storedRowOf } from "./fenced-effects/effect-rows.js";
 import { assertKeyAtEntry } from "./key-entry.js";
 import { storeNowOf } from "./store-time.js";
@@ -77,11 +77,15 @@ export class MySqlFencedEffectRepository extends FencedEffectRepository {
    * rows of business keys left with no result go too, each taken by its key unless a writer holds it (a key in use).
    * How many results and marks went.
    */
-  deleteExpired(now: Date): Promise<number> {
+  async deleteExpired(now: Date): Promise<number> {
+    const { pool } = this.connection;
     // each row by its whole key, the lock rows unless a writer holds them (`effect-retention.ts`, agbossjs/mysql#4)
-    return this.connection.pool.inLongTransaction((session) =>
+    const removed = await pool.inLongTransaction((session) =>
       removedExpiredEffects(session, now.getTime()),
     );
+    // after the results are gone, each lock row in a transaction of its own (agbossjs/agboss#1628)
+    await freedLocks(pool);
+    return removed;
   }
 
   async #effect<TResult>(

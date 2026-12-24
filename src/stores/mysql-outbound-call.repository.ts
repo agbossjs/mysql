@@ -15,46 +15,27 @@ import {
   type Page,
   type StoreDescriptor,
 } from "@agboss/core/stores";
-import { z } from "zod";
 import { MySqlConnection } from "../connection/mysql-connection.js";
-import { changesOf, firstRowOf, rowsOf, type Queryable } from "../connection/query.js";
+import { rowsOf, type Queryable } from "../connection/query.js";
 import { checkCancel, checkNotErased } from "./cancel-fence.js";
 import { insertedUnlessDuplicate } from "./duplicate.js";
 import { checkFence } from "./fence.js";
 import { assertKeyAtEntry } from "./key-entry.js";
 import { callsPageOf } from "./mysql-outbound-call-pages.js";
 import { leaseStateIn } from "./outbound-calls/lease-state.js";
-import { foundRowOf } from "./outbound-calls/outbound-call-lookup.js";
+import { foundRowOf, isRecordedBefore } from "./outbound-calls/outbound-call-lookup.js";
+import { isMoved } from "./outbound-calls/outbound-call-move.js";
 import { removedExpiredCalls } from "./outbound-calls/outbound-call-retention.js";
 import {
   callRecordOf,
-  changedRecordOf,
   saveValuesOf,
   SAVE,
-  storedJsonOf,
-  whereOf,
   type AsRead,
   type ChangeAt,
 } from "./outbound-calls/outbound-call-rows.js";
 import { storeNowOf } from "./store-time.js";
 import { OUTBOUND_CALL_DATA_MAP } from "./data-maps/service-maps.js";
 import { erasingOn } from "./erasure/erase-by-map.js";
-
-/**
- * The lock of the row a move changes: read `FOR UPDATE` by its key, so the row's status, attempt and
- * attempt owner are compared and written under one lock — the compare-and-set also for one business
- * key moved under two leases that no lease lock serializes. A constant of its own, so the mutation
- * shard drops it.
- */
-const ROW_LOCK = "FOR UPDATE";
-
-/**
- * The row's state a move requires (`?` status, attempt or none, attempt owner), the erased ones
- * never moved: a clause of its own, so the mutation shard drops it.
- */
-const AS_READ = `AND status = ? AND (? IS NULL OR attempt = ?) AND attempt_owner = ? AND erased = 0`;
-
-const MovedRow = z.object({ id: z.string(), record: z.string() });
 
 /**
  * `OutboundCallRepository` on MySQL (agbossjs/agboss#505, #508, agbossjs/mysql#2): one row per intent
@@ -64,7 +45,7 @@ const MovedRow = z.object({ id: z.string(), record: z.string() });
  * else `ExecutionFencedError`), the scope's mark raised, the tree's fence row `FOR SHARE`, then the
  * call's own row. `saveIfAbsent` is a plain `INSERT` on the unique keys of the key's identity (by
  * step, or by tenant, name and business key): of two savers exactly one inserts, the other meets the
- * duplicate key. Every move locks the row `FOR UPDATE` by its key and status, attempt and attempt
+ * duplicate key — while a secret is replaced, under a lock on both digests of the business key (agbossjs/agboss#1628). Every move locks the row `FOR UPDATE` by its key and status, attempt and attempt
  * owner as the caller read them, then writes it by its id: a compare-and-set that is atomic, also for
  * one business key moved under two leases that no lease lock serializes. `leaseStateOf` locks the
  * lease row and closes an expired one in the same transaction. Listed with
@@ -101,13 +82,14 @@ export class MySqlOutboundCallRepository extends OutboundCallRepository {
 
   saveIfAbsent(key: EffectKey, intent: OutboundCallIntent): Promise<boolean> {
     // a new intent is a new send (agbossjs/agboss#909): refused after the tree's cancel
-    return this.#fenced(key, { isSend: true }, (client, now) => {
+    return this.#fenced(key, { isSend: true }, async (client, now) => {
       const startedAt = now.toISOString();
       const record = {
         ...pendingOutboundCallOf(key, intent, this.clock.now()),
         attemptStartedAt: startedAt,
         firstAttemptStartedAt: startedAt,
       };
+      if (await isRecordedBefore(client, key)) return false;
       return insertedUnlessDuplicate(
         client,
         SAVE,
@@ -209,36 +191,7 @@ export class MySqlOutboundCallRepository extends OutboundCallRepository {
     changeAt: ChangeAt,
     kind: { readonly isSend?: boolean; readonly isPayload?: boolean } = {},
   ): Promise<boolean> {
-    return this.#fenced(key, kind, async (client, now) => {
-      const change = changeAt(now);
-      const fields = { ...change.fields, token: key.token, leaseExecutionId: key.leaseExecutionId };
-      const [where, values] = whereOf(key);
-      const found = await firstRowOf(
-        client,
-        `SELECT CAST(id AS CHAR) AS id, record FROM agboss_outbound_calls
-         WHERE ${where} ${AS_READ} ${ROW_LOCK}`,
-        [...values, from.status, from.attempt ?? null, from.attempt ?? null, from.attemptOwner],
-      );
-      if (found === undefined) return false;
-      const row = MovedRow.parse(found);
-      const record = changedRecordOf(callRecordOf(row), fields);
-      // the row was found locked by its key and state above: its update by id always counts it
-      await changesOf(
-        client,
-        `UPDATE agboss_outbound_calls SET record = ?, status = ?, attempt = COALESCE(?, attempt),
-           attempt_owner = COALESCE(?, attempt_owner), expires_at = ?
-         WHERE id = CAST(? AS UNSIGNED)`,
-        [
-          storedJsonOf(record),
-          change.status,
-          change.attempt ?? null,
-          change.attemptOwner ?? null,
-          change.expiresAt?.getTime() ?? null,
-          row.id,
-        ],
-      );
-      return true;
-    });
+    return this.#fenced(key, kind, (client, now) => isMoved(client, key, from, changeAt(now)));
   }
 
   /**

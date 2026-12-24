@@ -3,6 +3,7 @@ import { ActorShape, assertPauseAnswerInstants } from "@agboss/core/stores";
 import { z } from "zod";
 import type { MySqlPool } from "../../connection/pool.js";
 import { changesOf, rowsOf, type Queryable } from "../../connection/query.js";
+import { pauseAnswerOfJson } from "../framework-json.js";
 import { guardedValue } from "../actors/mysql-actors.js";
 import { jsonOf } from "../rows.js";
 
@@ -78,4 +79,13 @@ export async function pauseAnswerTextsOf(
     [tenantId, rootExecutionId],
   );
   return rows.map((row) => PauseAnswerRow.parse(row).record);
+}
+
+/** The tree's resolved pauses as the core's records, in the order asked. */
+export async function pauseAnswersOf(
+  database: Queryable,
+  tenantId: string,
+  rootExecutionId: string,
+): Promise<PauseAnswerRecord[]> {
+  return (await pauseAnswerTextsOf(database, tenantId, rootExecutionId)).map(pauseAnswerOfJson);
 }

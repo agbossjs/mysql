@@ -4,7 +4,7 @@ import { hours } from "@agboss/core/units";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { MySqlConnection } from "../../src/connection/mysql-connection.js";
 import type { Queryable } from "../../src/connection/query.js";
-import { removedExpiredEffects } from "../../src/stores/fenced-effects/effect-retention.js";
+import { freedLock } from "../../src/stores/fenced-effects/effect-retention.js";
 import { MySqlExecutionLeaseRepository } from "../../src/stores/mysql-execution-lease.repository.js";
 import { MySqlFencedEffectRepository } from "../../src/stores/mysql-fenced-effect.repository.js";
 import { TestApplicationContext } from "../support/application-context.js";
@@ -217,11 +217,10 @@ describe("the orphaned lock rows of business keys", () => {
       },
     });
 
-    const removed = await connect().pool.inLongTransaction((session) =>
-      removedExpiredEffects(committedBeforeTake(session), NOW.getTime()),
+    await connect().pool.inTransaction((session) =>
+      freedLock(committedBeforeTake(session), ["t", "charge", "o-1"]),
     );
 
-    expect(removed).toBe(0);
     expect(await keysOf("agboss_fenced_effect_business_locks", "business_key")).toEqual(["o-1"]);
   });
 });

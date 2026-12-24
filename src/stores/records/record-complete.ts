@@ -5,7 +5,7 @@ import type { MySqlPool } from "../../connection/pool.js";
 import { changesOf, firstRowOf, type Queryable } from "../../connection/query.js";
 import { appendRecordStatus } from "../status-log.js";
 import { outcomeParameters } from "./record-rows.js";
-import { TOUCH } from "./record-writes.js";
+import { LOCK_THREAD_ROW, TOUCH } from "./record-writes.js";
 
 /** A record's completion: its outcome, its thread's activity and its status row, in one transaction. */
 
@@ -14,9 +14,6 @@ const COMPLETE = `UPDATE agboss_execution_records SET reply_with = ?, status = ?
 
 /** The record's thread, read without a lock: the thread's row is locked before the record's. */
 const THREAD_OF = "SELECT tenant_id, thread_id FROM agboss_execution_records WHERE id = ?";
-
-/** The thread's row, locked first (as every writer of its records locks it first): a sweep of the thread waits. */
-const LOCK_THREAD = "SELECT 1 AS one FROM agboss_threads WHERE tenant_id = ? AND id = ? FOR UPDATE";
 
 /** The record's row locked and read, still the one `THREAD_OF` found. */
 const LOCK_RECORD = "SELECT tenant_id, thread_id FROM agboss_execution_records WHERE id = ?";
@@ -62,7 +59,7 @@ export async function completedIn(
   const found = await firstRowOf(client, THREAD_OF, [id]);
   if (found === undefined) return false;
   const thread = ThreadOf.parse(found);
-  await firstRowOf(client, LOCK_THREAD, [thread.tenant_id, thread.thread_id]);
+  await firstRowOf(client, LOCK_THREAD_ROW, [thread.tenant_id, thread.thread_id]);
   const row = await firstRowOf(
     client,
     `${LOCK_RECORD}${write.expected === undefined ? "" : EXPECTED_STATUS}${ROW_LOCK}`,
