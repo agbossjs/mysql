@@ -1,7 +1,7 @@
 import { OutboundCallStatus } from "@agboss/core";
 import { VirtualClock } from "@agboss/core/testing";
 import { describe, expect, it } from "vitest";
-import { testDatabase } from "../support/database.js";
+import { onDatabase, testDatabase } from "../support/database.js";
 import { instanceOn, intentOf, keyOf, leaseOf } from "./outbound-call-support.js";
 
 /**
@@ -75,5 +75,36 @@ describe("findAllByTenantIdAndStatus: the cursor", () => {
     } while (cursor !== undefined);
 
     expect(seen).toEqual(["1", "2", "3", "4", "5"].map((step) => `paged:${step}:charge`));
+  });
+
+  it("#1628: ids that cross a power of ten are still walked in the order of their numbers, each call once", async () => {
+    const stores = instanceOn(database.url(), new VirtualClock(), 0);
+    const lease = await leaseOf(stores, "crossing", undefined, "tenant-crossing");
+    // the earlier calls of this file have ids far below: these five take 98 to 102
+    await onDatabase(database.url(), ["ALTER TABLE agboss_outbound_calls AUTO_INCREMENT = 98"]);
+    const steps = ["at-98", "at-99", "at-100", "at-101", "at-102"];
+    for (const step of steps) {
+      const key = keyOf(lease, { idempotencyKey: step });
+      expect(await stores.calls.saveIfAbsent(key, intentOf(key))).toBe(true);
+    }
+
+    const walked: string[][] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await stores.calls.findAllByTenantIdAndStatus({
+        tenantId: "tenant-crossing",
+        status: OutboundCallStatus.Pending,
+        limit: 2,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      walked.push(page.items.map((call) => call.idempotencyKey));
+      cursor = page.nextCursor;
+    } while (cursor !== undefined);
+
+    expect(walked).toEqual([
+      ["at-98:charge", "at-99:charge"],
+      ["at-100:charge", "at-101:charge"],
+      ["at-102:charge"],
+    ]);
   });
 });
