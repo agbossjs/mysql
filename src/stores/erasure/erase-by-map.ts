@@ -195,6 +195,19 @@ async function deletedAnyway(
   return count;
 }
 
+/** One collection's action on the rows `where` selects, whatever the scope they were left by (`erase-late.ts`): how many went or changed. */
+export async function erasedRows(
+  database: Queryable,
+  map: DataMap,
+  name: string,
+  where: Where,
+): Promise<number> {
+  const collection = map.collections[name];
+  if (collection === undefined) return 0;
+  const gone = await deletedAnyway(database, { name, collection }, [where]);
+  return gone + (await applied(database, { name, collection }, where));
+}
+
 /** The rank a collection is erased in: the rows that hang on others first, the thread last. */
 const rankOf = (name: string): number => (name in CHILDREN ? 0 : name === "agboss_threads" ? 2 : 1);
 
