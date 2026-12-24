@@ -44,7 +44,7 @@ export const NEIGHBOURS: readonly (readonly [Step, Step])[] = [
 ];
 
 /** The digests an instance at `step` holds of the business key `order`. */
-function digestsAt(
+export function digestsAt(
   step: Step,
   order: string,
 ): { readonly businessKey: string; readonly previousBusinessKey?: string } {

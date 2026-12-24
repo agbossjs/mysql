@@ -7,6 +7,7 @@ import {
   LockOwner,
   lockNamesOf,
 } from "../../src/stores/business-key-digests.js";
+import { freedLocks, type Transactions } from "../../src/stores/fenced-effects/effect-retention.js";
 import { isRecordedBefore } from "../../src/stores/outbound-calls/outbound-call-lookup.js";
 
 /** Which digests of a business key are looked up, and in which order they are locked, with no database (agbossjs/agboss#1628). */
@@ -98,5 +99,31 @@ describe("isRecordedBefore", () => {
       expect(sent.map(({ sql }) => sql.split(" ")[0])).toEqual(["INSERT", "INSERT", "SELECT"]);
       expect(sent[2]?.values).toEqual(["default", "charge", "old"]);
     }
+  });
+});
+
+describe("the retention of the lock rows", () => {
+  it("takes each orphan in a transaction of its own: a writer waits for one row, never for the whole run", async () => {
+    const orphans = ["call:1", "call:2", "root:1"].map((business_key) => ({
+      tenant_id: "default",
+      name: "charge",
+      business_key,
+    }));
+    const taken: unknown[][] = [];
+    const inTransaction: Transactions["inTransaction"] = async (work) => {
+      const { client, sent } = recording([{ tenant_id: "default" }]);
+      const result = await work(client);
+      taken.push(
+        sent.filter(({ sql }) => sql.includes("SKIP LOCKED")).map(({ values }) => values[2]),
+      );
+      return result;
+    };
+
+    await freedLocks({
+      inTransaction,
+      inLongTransaction: (work) => work(recording(orphans).client),
+    });
+
+    expect(taken).toEqual([["call:1"], ["call:2"], ["root:1"]]);
   });
 });

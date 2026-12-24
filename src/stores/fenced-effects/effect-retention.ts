@@ -2,7 +2,7 @@ import { z } from "zod";
 import { changesOf, firstRowOf, rowsOf, type Queryable } from "../../connection/query.js";
 
 /**
- * The retention of `MySqlFencedEffectRepository.deleteExpired` (agbossjs/mysql#4), in its transaction. Every
+ * The retention of `MySqlFencedEffectRepository.deleteExpired` (agbossjs/mysql#4). Every
  * lock and every removal names one row by its whole primary key: a locking read or a `DELETE` locks (and waits
  * for) every row it scans, and by a range or with no predicate at all the optimizer answers with a scan of the
  * table, or a range that locks the row past its end — on MySQL 8.4 the sweep waited for a live effect's mark,
@@ -95,23 +95,39 @@ const DELETE_LOCK = `DELETE FROM agboss_fenced_effect_business_locks WHERE ${LOC
 
 const LockRow = z.object({ tenant_id: z.string(), name: z.string(), business_key: z.string() });
 
-/** The lock rows of business keys left with no result, each taken by its key unless a writer holds it. */
-async function freedLocks(database: Queryable): Promise<void> {
-  for (const found of await rowsOf(database, ORPHAN_KEYS)) {
-    const row = LockRow.parse(found);
-    const key = [row.tenant_id, row.name, row.business_key];
-    if ((await firstRowOf(database, TAKE_LOCK, key)) !== undefined)
-      await changesOf(database, DELETE_LOCK, [...key, ...key]);
-  }
+/** A lock row's key: its tenant, name and business key. */
+export type LockRowKey = readonly [string, string, string];
+
+/** The lock row of `key` removed while it is an orphan, unless a writer holds it; in the caller's transaction. */
+export async function freedLock(database: Queryable, key: LockRowKey): Promise<void> {
+  if ((await firstRowOf(database, TAKE_LOCK, key)) !== undefined)
+    await changesOf(database, DELETE_LOCK, [...key, ...key]);
+}
+
+/** What `freedLocks` runs its transactions on: the connection's pool. */
+export interface Transactions {
+  inTransaction<TResult>(work: (session: Queryable) => Promise<TResult>): Promise<TResult>;
+  inLongTransaction<TResult>(work: (session: Queryable) => Promise<TResult>): Promise<TResult>;
 }
 
 /**
- * Removes the results and marks whose `expires_at` has come by `now` (ms), then the lock rows of business keys
- * left with no result, in the caller's transaction; how many results and marks went.
+ * Removes the lock rows of business keys left with no result, each in a transaction of its own (agbossjs/agboss#1628): while
+ * a secret is replaced every call and every root leaves two of them, and a row held to the end of one long transaction
+ * would keep the next writer of its key waiting for all the others.
  */
+export async function freedLocks(pool: Transactions): Promise<void> {
+  const orphans = await pool.inLongTransaction((session) => rowsOf(session, ORPHAN_KEYS));
+  for (const found of orphans) {
+    const row = LockRow.parse(found);
+    await pool.inTransaction((session) =>
+      freedLock(session, [row.tenant_id, row.name, row.business_key]),
+    );
+  }
+}
+
+/** Removes the results and marks whose `expires_at` has come by `now` (ms), in the caller's transaction; how many went. */
 export async function removedExpiredEffects(database: Queryable, now: number): Promise<number> {
   let removed = 0;
   for (const table of EXPIRING) removed += await removedOf(database, table, now);
-  await freedLocks(database);
   return removed;
 }

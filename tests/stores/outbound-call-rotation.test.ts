@@ -2,7 +2,9 @@ import { EffectErasedError, OutboundCallStatus } from "@agboss/core";
 import { pendingOutboundCallOf, type EffectKey } from "@agboss/core/stores";
 import { effectKeyForTesting } from "@agboss/core/testing/contracts";
 import { describe, expect, it } from "vitest";
-import { testDatabase } from "../support/database.js";
+import { onDatabase, testDatabase } from "../support/database.js";
+import { LockOwner, lockNamesOf } from "../../src/stores/business-key-digests.js";
+import { blockedBefore, finish, openTransaction } from "./pause-locks.js";
 import { SAVE, saveValuesOf } from "../../src/stores/outbound-calls/outbound-call-rows.js";
 import { holding, waiting } from "./queue-lock-support.js";
 import {
@@ -68,6 +70,32 @@ describe("an outbound call of one business key from two steps of a new secret's 
       expect(await Promise.all([...saves, late])).toEqual([true, false]);
     },
   );
+
+  it("a save that waits for the retention to remove its key's lock row records its intent, once", async () => {
+    const [a, b] = [instanceOn(database.url()), instanceOn(database.url())];
+    const order = "swept";
+    const first = await keyAt(a, Step.Prepared, { root: "swept-a", order });
+    const second = await keyAt(b, Step.Rotated, { root: "swept-b", order });
+    const [lock] = lockNamesOf(LockOwner.Call, [`new-${order}`]);
+    const row = [first.tenantId, first.name, lock ?? ""];
+    await onDatabase(database.url(), [
+      `INSERT INTO agboss_fenced_effect_business_locks (tenant_id, name, business_key)
+       VALUES (${row.map((text) => `'${text}'`).join(", ")})`,
+    ]);
+    const sweep = await openTransaction(database.url());
+    await sweep.connection.query(
+      "DELETE FROM agboss_fenced_effect_business_locks WHERE tenant_id = ? AND name = ? AND business_key = ?",
+      row,
+    );
+
+    const save = a.calls.saveIfAbsent(first, intentOf(first));
+    const hasWaited = await blockedBefore(database.url(), sweep.id, save);
+    await finish(sweep, "COMMIT");
+
+    expect(hasWaited).toBe(true);
+    expect(await save).toBe(true);
+    expect(await b.calls.saveIfAbsent(second, intentOf(second))).toBe(false);
+  });
 
   it("many keys at once from both steps: each recorded once, and no two instances block each other", async () => {
     const [a, b] = [instanceOn(database.url()), instanceOn(database.url())];
