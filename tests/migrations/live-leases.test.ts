@@ -21,7 +21,7 @@ import {
 
 /**
  * agbossjs/agboss#1104 (ADR-0034) on MySQL: a schema upgrade is stop the old version → migrate →
- * deploy. A run that would apply a migration to a migrated database refuses while an execution lease
+ * deploy, unless every pending step is online-safe. A run that would apply another to a migrated database refuses while an execution lease
  * is live on the database's time (not released, finished or superseded, `expires_at` after
  * `SYSDATE(3)`); a start with `SchemaSetup.MigrateOnStart` waits for the leases to lapse first.
  */
@@ -31,6 +31,14 @@ const files = () =>
   migrationsIn(
     migrationsFolder({
       [laterFile("next_for_1104")]: "CREATE TABLE IF NOT EXISTS agboss_next_for_1104 (id INT);\n",
+    }),
+  );
+/** The same step, annotated online-safe: the previous build goes on beside it. */
+const onlineFiles = () =>
+  migrationsIn(
+    migrationsFolder({
+      [laterFile("next_for_1104")]:
+        "-- agboss:safety online-safe min-reader 2\nCREATE TABLE IF NOT EXISTS agboss_next_for_1104 (id INT);\n",
     }),
   );
 const NEWEST_ROW = laterRow("next_for_1104");
@@ -108,6 +116,28 @@ describe("#1104: a run refuses while an execution lease is live", () => {
     expect(report.applied.map((migration) => migration.version)).toEqual([laterVersion()]);
   });
 
+  it("an online-safe step migrates over a live lease, with onlineOnly and without; one beside it that is not refuses both", async () => {
+    for (const onlineOnly of [true, false]) {
+      const url = await atBaseline();
+      await leaseOf(url, { root: "run-1", holder: "pod-a" });
+
+      const report = await migrateWith({ url, onlineOnly }, onlineFiles());
+
+      expect(report.applied.map((migration) => migration.version)).toEqual([laterVersion()]);
+    }
+    const url = await atBaseline();
+    await leaseOf(url, { root: "run-1", holder: "pod-a" });
+    const mixed = migrationsIn(
+      migrationsFolder({
+        [laterFile("safe")]: "-- agboss:safety online-safe min-reader 2\nSELECT 1;\n",
+        [laterFile("stopping", 2)]: "SELECT 1;\n",
+      }),
+    );
+
+    await expect(migrateWith({ url }, mixed)).rejects.toBeInstanceOf(MySqlLiveLeasesError);
+    expect(await historyRowsOf(url)).toEqual(PACKAGE_HISTORY);
+  });
+
   it("nothing to apply is no refusal, live leases or not", async () => {
     const url = await atBaseline();
     await leaseOf(url, { root: "run-1", holder: "pod-a" });
@@ -177,6 +207,15 @@ describe("#1104: a start that migrates and the live leases", () => {
     await leaseOf(url, { root: "run-1", holder: "old-pod" });
 
     await startOf(url, { allowLiveLeases: true, leaseWait: { maxMs: 1, pollMs: 1 } });
+
+    expect((await historyRowsOf(url)).at(-1)).toBe(NEWEST_ROW);
+  });
+
+  it("an online-safe step: the start migrates beside the old pod's live lease, waiting for nothing", async () => {
+    const url = await atBaseline();
+    await leaseOf(url, { root: "run-1", holder: "old-pod" });
+
+    await startOf(url, { files: onlineFiles(), leaseWait: { maxMs: 1, pollMs: 1 } });
 
     expect((await historyRowsOf(url)).at(-1)).toBe(NEWEST_ROW);
   });

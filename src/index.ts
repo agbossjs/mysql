@@ -47,6 +47,7 @@ export {
   MySqlSchemaIncompatibleError,
   MySqlSchemaMissingError,
   MySqlSchemaTooNewError,
+  MySqlStopRequiredError,
   SUPPORTED_MYSQL,
   type MySqlLiveLeasesErrorOptions,
   type MySqlMigrationOptions,
@@ -54,6 +55,7 @@ export {
   type MySqlSchemaVersions,
   type MySqlLedgerMarkMissingErrorOptions,
   type MySqlSettingsErrorOptions,
+  type MySqlStopRequiredErrorOptions,
   type MySqlUnsupportedVersionErrorOptions,
 } from "./errors.js";
 export { MySqlExecutionStreamRepository } from "./stores/mysql-execution-stream.repository.js";

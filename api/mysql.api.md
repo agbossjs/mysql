@@ -203,6 +203,8 @@ export function migrateMySql(options: MigrateMySqlOptions): Promise<MySqlMigrati
 // @public
 export interface MigrateMySqlOptions {
     readonly allowLiveLeases?: boolean;
+    readonly dryRun?: boolean;
+    readonly onlineOnly?: boolean;
     readonly signal?: AbortSignal;
     readonly tablePrefix?: string;
     readonly url: string;
@@ -745,6 +747,7 @@ export interface MySqlMigrationOptions {
 export interface MySqlMigrationReport {
     readonly applied: readonly MySqlAppliedMigration[];
     readonly database: string;
+    readonly dryRun?: true;
     readonly tablePrefix: string;
     readonly version: number;
 }
@@ -1095,6 +1098,24 @@ export abstract class MySqlSteerLeases extends MySqlErasureLeases {
 }
 
 // @public
+export class MySqlStopRequiredError extends AGBossError {
+    constructor(options: MySqlStopRequiredErrorOptions);
+    // (undocumented)
+    static readonly code: "mysql.stop-required";
+    // (undocumented)
+    readonly code: typeof MySqlStopRequiredError.code;
+    // (undocumented)
+    name: string;
+    // (undocumented)
+    readonly steps: readonly string[];
+}
+
+// @public
+export interface MySqlStopRequiredErrorOptions {
+    readonly steps: readonly string[];
+}
+
+// @public
 export interface MySqlTransaction {
     query(sql: string, parameters?: MySqlParameters): Promise<MySqlAnswer>;
 }
@@ -1207,6 +1228,10 @@ export const SUPPORTED_MYSQL = "MySQL 8.0.22 or later (8.0.x, 8.4 LTS)";
 // src/errors.ts - (ae-undocumented) Missing documentation for "name".
 // src/errors.ts - (ae-undocumented) Missing documentation for "count".
 // src/errors.ts - (ae-undocumented) Missing documentation for "holders".
+// src/errors.ts - (ae-undocumented) Missing documentation for "code".
+// src/errors.ts - (ae-undocumented) Missing documentation for "code".
+// src/errors.ts - (ae-undocumented) Missing documentation for "name".
+// src/errors.ts - (ae-undocumented) Missing documentation for "steps".
 // src/migrations/migrate.ts - (ae-undocumented) Missing documentation for "version".
 // src/migrations/migrate.ts - (ae-undocumented) Missing documentation for "name".
 // src/stores/actors/mysql-actors.ts - (ae-undocumented) Missing documentation for "seeder".

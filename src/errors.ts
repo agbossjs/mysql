@@ -281,3 +281,29 @@ export class MySqlLiveLeasesError extends AGBossError {
     this.holders = options.holders;
   }
 }
+
+/** What `MySqlStopRequiredError` was built with. */
+export interface MySqlStopRequiredErrorOptions {
+  /** The names of the pending migrations that are not online-safe, in order. */
+  readonly steps: readonly string[];
+}
+
+/**
+ * `onlineOnly` (`agboss db migrate --online-only`) found a pending migration the previous build does not survive
+ * (agbossjs/agboss#1617, ADR-0034): the instances stop before it is applied. Nothing was applied. A migration says it is
+ * safe beside the previous build with the header line `-- agboss:safety online-safe min-reader <n>`; one that says nothing
+ * is not.
+ */
+export class MySqlStopRequiredError extends AGBossError {
+  static override readonly code = "mysql.stop-required" as const;
+  declare readonly code: typeof MySqlStopRequiredError.code;
+  override name = "MySqlStopRequiredError";
+  readonly steps: readonly string[];
+
+  constructor(options: MySqlStopRequiredErrorOptions) {
+    super(
+      `the pending migration(s) ${options.steps.join(", ")} need the instances stopped: roll them out without onlineOnly (--online-only), after the old instances stop`,
+    );
+    this.steps = options.steps;
+  }
+}
