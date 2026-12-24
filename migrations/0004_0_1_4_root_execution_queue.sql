@@ -1,7 +1,8 @@
--- agboss:safety online-safe min-reader 2
+-- agboss:safety stop-required min-reader 4
 -- The durable queue of root executions (agbossjs/agboss#1614, ADR-0045): applied by `agboss migrate db` (or
--- `agboss-mysql migrate`) after 0003_0_1_4_build_is_worker. One new table: a previous build does not know it and never
--- touches it, so the step is online-safe. `CREATE TABLE IF NOT EXISTS` makes the file rerunnable.
+-- `agboss-mysql migrate`) after 0003_0_1_4_build_is_worker. One new table a 0.1.3 build does not know: beside it that
+-- build would not be correct — its erasure does not reach the table and reports that it is done, its snapshot sweep does not
+-- see the queued roots — so the instances are stopped. `CREATE TABLE IF NOT EXISTS` makes the file rerunnable.
 --
 -- One row per root accepted by `app.enqueue`, keyed by (tenant_id, execution_id). `payload` is the JSON text of
 -- `{ input, contexts, … }`, or its AEAD ciphertext when the application seals payloads; NULL once an erasure

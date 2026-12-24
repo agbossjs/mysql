@@ -1,7 +1,7 @@
--- agboss:safety online-safe min-reader 2
+-- agboss:safety stop-required min-reader 5
 -- The execution stream (agbossjs/agboss#1613): applied by `agboss migrate db` (or `agboss-mysql migrate`) after
--- 0004_0_1_4_root_execution_queue. Two new tables a previous build does not know and never touches, so the step is
--- online-safe; `CREATE TABLE IF NOT EXISTS` makes the file rerunnable.
+-- 0004_0_1_4_root_execution_queue. Two new tables a 0.1.3 build does not know: its erasure does not reach them
+-- and reports that it is done, so the instances are stopped. `CREATE TABLE IF NOT EXISTS` makes the file rerunnable.
 --
 -- A head per tree (the ring buffer's first and last sequence, whether the tree ended, when its stream may go) and its
 -- events, the event as JSON text beside the columns it is read and erased by. A stream row carries no actor and no
