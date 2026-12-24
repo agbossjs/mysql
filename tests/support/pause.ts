@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
+import { onDatabase, urlOnDatabase } from "./database.js";
 import { outputOf } from "./process.js";
 
 /**
@@ -46,6 +47,9 @@ async function untilReady(probe: () => Promise<unknown>, tries = 90): Promise<vo
   }
 }
 
+/** The database of the container, as `testDatabase` makes one: a new server holds none, and the migrations need one. */
+const DATABASE = "agboss_stop";
+
 /** The container a test file pauses. */
 export interface PausableServer {
   readonly url: string;
@@ -80,8 +84,12 @@ export async function startMySql(): Promise<PausableServer> {
   await untilReady(ping);
   await sleep(3000);
   await untilReady(ping);
+  const server = `mysql://root:pw@127.0.0.1:${String(port)}?allowPublicKeyRetrieval=true`;
+  await onDatabase(server, [
+    `CREATE DATABASE ${DATABASE} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin`,
+  ]);
   return {
-    url: `mysql://root:pw@127.0.0.1:${String(port)}?allowPublicKeyRetrieval=true`,
+    url: urlOnDatabase(server, DATABASE),
     pause: async () => {
       await docker("pause", name);
     },
