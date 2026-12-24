@@ -50,7 +50,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit -p .",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.processes.json",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -60,7 +60,8 @@
     "check:suppressions": "node scripts/check-suppressions.mjs && node scripts/stryker-disables.mjs",
     "check:root": "node scripts/check-root.mjs",
     "check:knip": "knip",
-    "check:static": "npm run check:root && npm run format:check && npm run check:suppressions && npm run lint && npm run typecheck && npm run check:knip && npm run check:api && npm run check:docs",
+    "check:types": "node scripts/check-types.mjs",
+    "check:static": "npm run check:root && npm run format:check && npm run check:suppressions && npm run check:types && npm run lint && npm run typecheck && npm run check:knip && npm run check:api && npm run check:docs",
     "check": "npm run check:static && npm test",
     "test:mutation": "stryker run",
     "check:api": "npm run build && node scripts/api-report.mjs",
