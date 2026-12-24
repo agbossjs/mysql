@@ -18,7 +18,7 @@ import { Instrumenter } from "@stryker-mutator/instrumenter";
 const SKIP = new Set(["node_modules", "dist", "coverage"]);
 const SOURCE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
 const MENTION = /Stryker\s+(?:disable|restore)/;
-const ALLOWED = /^\s*\/\/ Stryker disable next-line ([A-Za-z]+): \S/;
+const ALLOWED = /^\s*\/\/ Stryker disable next-line (?!all:)([A-Za-z]+): \S/;
 
 /** The instrumenter's logger: nothing is printed, a warning is kept (an unknown mutator's name is one). */
 const loggerOf = (warnings) => {
