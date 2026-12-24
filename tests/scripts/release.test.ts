@@ -20,10 +20,16 @@ interface Pkg {
   readonly peerDependencies?: Record<string, string>;
   readonly devDependencies?: Record<string, string>;
 }
+interface Pin {
+  readonly source?: string;
+  readonly frameworkSha: string;
+  readonly version: string;
+}
 interface Release {
   readonly releaseProblemsOf: (input: {
     readonly tag: string | undefined;
     readonly pkg: Pkg;
+    readonly pin: Pin;
     readonly publishedCoreVersions: readonly string[];
   }) => readonly Problem[];
   readonly blockingProblemsOf: (
@@ -42,6 +48,7 @@ interface Gate {
 const plan = (await import(`${repo}scripts/release/release-plan.mjs`)) as Release;
 const gate = (await import(`${repo}scripts/release/ci-gate.mjs`)) as Gate;
 
+const releasePin: Pin = { source: "registry", frameworkSha: "a".repeat(40), version: "0.1.3" };
 const ready: Pkg = {
   name: "@agboss/mysql",
   version: "0.1.3",
@@ -58,7 +65,12 @@ describe("the release plan", () => {
 
   it("a package on its published core, at the tag's version, is ready", () => {
     expect(
-      plan.releaseProblemsOf({ tag: "mysql-v0.1.3", pkg: ready, publishedCoreVersions: ["0.1.3"] }),
+      plan.releaseProblemsOf({
+        tag: "mysql-v0.1.3",
+        pkg: ready,
+        pin: releasePin,
+        publishedCoreVersions: ["0.1.3"],
+      }),
     ).toEqual([]);
   });
 
@@ -66,6 +78,7 @@ describe("the release plan", () => {
     const problems = plan.releaseProblemsOf({
       tag: "mysql-v0.1.4",
       pkg: { ...ready, private: true, peerDependencies: { "@agboss/core": "0.1.3" } },
+      pin: releasePin,
       publishedCoreVersions: ["0.1.2"],
     });
     expect(problems.map((found) => found.problem)).toEqual([
@@ -83,12 +96,37 @@ describe("the release plan", () => {
     const problems = plan.releaseProblemsOf({
       tag: undefined,
       pkg: { ...ready, devDependencies: { "@agboss/core": "^0.1.3" } },
+      pin: releasePin,
       publishedCoreVersions: ["0.1.3"],
     });
     expect(problems[0]?.problem).toBe(
       "the devDependency @agboss/core is ^0.1.3, not an exact X.Y.Z from npm",
     );
     expect(problems[0]?.isReleaseMoment).toBe(false);
+  });
+});
+
+describe("the pin", () => {
+  it("a commit pin, or a pin of another core, is a problem of the release moment only", () => {
+    const problemsOf = (pin: Pin) =>
+      plan.releaseProblemsOf({
+        tag: undefined,
+        pkg: ready,
+        pin,
+        publishedCoreVersions: ["0.1.3"],
+      });
+    expect(problemsOf({ ...releasePin, source: "commit" })).toEqual([
+      {
+        problem: expect.stringMatching(/takes @agboss\/core from commit.*--registry 0\.1\.3/u),
+        isReleaseMoment: true,
+      },
+    ]);
+    expect(problemsOf({ ...releasePin, version: "0.1.4" })).toEqual([
+      {
+        problem: ".agboss-version.json pins @agboss/core 0.1.4, not 0.1.3",
+        isReleaseMoment: true,
+      },
+    ]);
   });
 });
 

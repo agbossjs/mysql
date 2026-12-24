@@ -65,7 +65,10 @@
     "test:mutation": "stryker run",
     "check:api": "npm run build && node scripts/api-report.mjs",
     "api:update": "npm run build && node scripts/api-report.mjs --write",
-    "check:docs": "npm run build && node scripts/check-docs.mjs"
+    "check:docs": "npm run build && node scripts/check-docs.mjs",
+    "pack:framework": "node scripts/pack-framework.mjs",
+    "install:packed": "node scripts/install-packed.mjs",
+    "install:published": "node scripts/install-published.mjs"
   },
   "peerDependencies": {
     "@agboss/core": "^0.1.3"

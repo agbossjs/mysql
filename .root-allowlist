@@ -7,6 +7,7 @@ CHANGELOG.md
 CLAUDE.md
 eslint.config.js
 eslint.tests.js
+.agboss-version.json
 .github
 .gitignore
 knip.jsonc
