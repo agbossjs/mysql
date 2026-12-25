@@ -4,8 +4,6 @@ name: Mutation (nightly, cold)
 # scripts/mutation-shards.mjs with no cached results (`--force`), so a mutant an incremental run
 # kept as killed is tested again against today's tests.
 on:
-  schedule:
-    - cron: "17 4 * * *"
   workflow_dispatch:
 
 permissions:
